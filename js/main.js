@@ -9,12 +9,16 @@ import { renderChart, computeLayout, projectPoint } from './render.js';
 import { initTheme, applyTheme, getTheme } from './theme.js';
 import { parseHash, pushHash, getBase, parseDate, todayUTC, DEFAULT_LAYERS } from './urlstate.js';
 import { loadNames } from './names.js';
-import { loadI18n, setUiLang, t, updateInfoPanel, updateVisibleTonightPanel,
-         showInfoCard, openNamesEditor, setupSearch, setupLayerToggles,
-         setupExportPanel, populateBortleSelect, setLocations, showToast } from './ui.js';
-import { bstToUtc, dateToJD, jdToGMST, gmstToLST, raDecToAltAz,
-         sunPosition, moonPhase, riseTransitSet, precess, toBanglaDate, toBanglaNum,
-         computeMoonPosition, computePlanetsAt } from './astro.js';
+import {
+  loadI18n, setUiLang, t, updateInfoPanel, updateVisibleTonightPanel,
+  showInfoCard, openNamesEditor, setupSearch, setupLayerToggles,
+  setupExportPanel, populateBortleSelect, setLocations, showToast
+} from './ui.js';
+import {
+  bstToUtc, dateToJD, jdToGMST, gmstToLST, raDecToAltAz,
+  sunPosition, moonPhase, riseTransitSet, precess, toBanglaDate, toBanglaNum,
+  computeMoonPosition, computePlanetsAt
+} from './astro.js';
 import { nelm as bortleNelm, constellationStatus, effectiveLimit, isVisible, moonPenalty as calcMoonPenalty } from './visibility.js';
 import { getLabel } from './names.js';
 import { projectAllSky, unprojectAllSky } from './projection.js';
@@ -22,22 +26,22 @@ import { projectAllSky, unprojectAllSky } from './projection.js';
 // ─── Constants ────────────────────────────────────────────────────────────────
 const BASE = getBase();
 let _faintLoaded = false;
-let _liveTimer   = null;
-let _state       = null;
-let _data        = { stars: [], faintStars: [], constellations: [], milkyway: null, messier: [], locations: [], boundaries: [] };
-let _planets     = [];
+let _liveTimer = null;
+let _state = null;
+let _data = { stars: [], faintStars: [], constellations: [], milkyway: null, messier: [], locations: [], boundaries: [] };
+let _planets = [];
 let _highlighted = null;
 
 // ─── Canvas setup ─────────────────────────────────────────────────────────────
-const canvas  = document.getElementById('star-canvas');
-const ctx     = canvas.getContext('2d');
+const canvas = document.getElementById('star-canvas');
+const ctx = canvas.getContext('2d');
 
 function resizeCanvas() {
   const rect = canvas.parentElement.getBoundingClientRect();
-  const dim  = Math.min(rect.width, rect.height, window.innerWidth, window.innerHeight);
-  canvas.width  = Math.round(dim * window.devicePixelRatio);
+  const dim = Math.min(rect.width, rect.height, window.innerWidth, window.innerHeight);
+  canvas.width = Math.round(dim * window.devicePixelRatio);
   canvas.height = Math.round(dim * window.devicePixelRatio);
-  canvas.style.width  = dim + 'px';
+  canvas.style.width = dim + 'px';
   canvas.style.height = dim + 'px';
   scheduleRender();
 }
@@ -69,26 +73,26 @@ function scheduleRender() {
 function _updateComputedInfo() {
   if (!_state) return;
   const { year, month, day } = parseDate(_state.date);
-  const utcDate  = bstToUtc(year, month, day, _state.hour, _state.minute, 0);
-  const jd       = dateToJD(utcDate);
-  const lat      = _state.lat;
-  const lon      = _state.lon;
+  const utcDate = bstToUtc(year, month, day, _state.hour, _state.minute, 0);
+  const jd = dateToJD(utcDate);
+  const lat = _state.lat;
+  const lon = _state.lon;
 
-  const sunPos   = sunPosition(jd);
+  const sunPos = sunPosition(jd);
   const sunAltAz = raDecToAltAz(sunPos.ra, sunPos.dec, jd, lat, lon);
-  const moon     = moonPhase(jd);
-  const moonEq   = computeMoonPosition(jd, utcDate, lat, lon);
-  const moonRa   = moonEq.ra;
-  const moonDec  = moonEq.dec;
+  const moon = moonPhase(jd);
+  const moonEq = computeMoonPosition(jd, utcDate, lat, lon);
+  const moonRa = moonEq.ra;
+  const moonDec = moonEq.dec;
   const moonAltAz = raDecToAltAz(moonRa, moonDec, jd, lat, lon);
   const baseNelm = _baseNelm();
-  const k        = _state.k ?? 0.3;
-  const moonPen  = _state.moonPenaltyEnabled
+  const k = _state.k ?? 0.3;
+  const moonPen = _state.moonPenaltyEnabled
     ? calcMoonPenalty(moon.fraction, moonAltAz.alt, 0, 45, moonAltAz.az, true) : 0;
 
   const polarisAltAz = raDecToAltAz(2.5303, 89.264, jd, lat, lon); // Polaris RA/Dec approx.
 
-  const sunRTS  = riseTransitSet(sunPos.ra,  sunPos.dec,  jd, lat, lon);
+  const sunRTS = riseTransitSet(sunPos.ra, sunPos.dec, jd, lat, lon);
   const moonRTS = riseTransitSet(moonRa, moonDec, jd, lat, lon);
 
   updateInfoPanel(_state, {
@@ -160,19 +164,19 @@ async function maybeLoadFaintStars(state) {
 // ─── Data loading ─────────────────────────────────────────────────────────────
 async function loadData() {
   const files = ['stars_bright.json', 'constellations.json', 'milkyway.json',
-                 'messier.json', 'names_bn.json', 'locations.json', 'boundaries.json'];
+    'messier.json', 'names_bn.json', 'locations.json', 'boundaries.json'];
 
   const urls = files.map(f => new URL(`data/${f}`, BASE).href);
 
   const [stars, constellations, milkyway, messier, _names, locations, boundaries] =
     await Promise.all(urls.map(u => fetch(u).then(r => r.json()).catch(() => null)));
 
-  _data.stars          = stars           || [];
-  _data.constellations = constellations  || [];
-  _data.milkyway       = milkyway;
-  _data.messier        = messier         || [];
-  _data.locations      = locations       || [];
-  _data.boundaries     = boundaries      || [];
+  _data.stars = stars || [];
+  _data.constellations = constellations || [];
+  _data.milkyway = milkyway;
+  _data.messier = messier || [];
+  _data.locations = locations || [];
+  _data.boundaries = boundaries || [];
 
   setLocations(_data.locations);
 }
@@ -228,9 +232,9 @@ function wireControls() {
       const now = new Date();
       // Convert UTC to BST (UTC+6)
       const bst = new Date(now.getTime() + 6 * 3600000);
-      const h   = bst.getUTCHours();
-      const m   = bst.getUTCMinutes();
-      const d   = `${bst.getUTCFullYear()}-${String(bst.getUTCMonth()+1).padStart(2,'0')}-${String(bst.getUTCDate()).padStart(2,'0')}`;
+      const h = bst.getUTCHours();
+      const m = bst.getUTCMinutes();
+      const d = `${bst.getUTCFullYear()}-${String(bst.getUTCMonth() + 1).padStart(2, '0')}-${String(bst.getUTCDate()).padStart(2, '0')}`;
       applyState({ date: d, hour: h, minute: m });
       _syncFormValues();
     };
@@ -320,21 +324,31 @@ function wireControls() {
   // Names editor
   document.getElementById('btn-names-editor')?.addEventListener('click', () => openNamesEditor(_state));
 
-  // Share link
+  // Theme toggles (Night Vision red / White print view)
   const nightBtn = document.getElementById('btn-night');
+  const lightBtn = document.getElementById('btn-light');
+  const syncThemeButtons = () => {
+    const tName = getTheme();
+    nightBtn?.setAttribute('aria-pressed', String(tName === 'red'));
+    lightBtn?.setAttribute('aria-pressed', String(tName === 'light'));
+  };
   initTheme();
-  nightBtn?.setAttribute('aria-pressed', String(getTheme() === 'red'));
+  syncThemeButtons();
   nightBtn?.addEventListener('click', () => {
-    const on = getTheme() !== 'red';
-    applyTheme(on ? 'red' : 'dark');
-    nightBtn.setAttribute('aria-pressed', String(on));
+    applyTheme(getTheme() === 'red' ? 'dark' : 'red');
+    syncThemeButtons();
+    scheduleRender();
+  });
+  lightBtn?.addEventListener('click', () => {
+    applyTheme(getTheme() === 'light' ? 'dark' : 'light');
+    syncThemeButtons();
     scheduleRender();
   });
 
   document.getElementById('btn-share')?.addEventListener('click', () => {
     navigator.clipboard?.writeText(window.location.href)
       .then(() => showToast(t('linkCopied')))
-      .catch(() => {});
+      .catch(() => { });
   });
 
   // Compare mode
@@ -396,7 +410,7 @@ function wireCanvasInteraction() {
     const scaleX = canvas.width / rect.width;
     const scaleY = canvas.height / rect.height;
     const x = (e.clientX - rect.left) * scaleX;
-    const y = (e.clientY - rect.top)  * scaleY;
+    const y = (e.clientY - rect.top) * scaleY;
     _handleCanvasTap(x, y);
   });
 
@@ -447,7 +461,7 @@ function _handleCanvasTap(rawX, rawY) {
 
   const { year, month, day } = parseDate(_state.date);
   const utcDate = bstToUtc(year, month, day, _state.hour, _state.minute, 0);
-  const jd  = dateToJD(utcDate);
+  const jd = dateToJD(utcDate);
   const { lat, lon } = _state;
   const baseNelm = _baseNelm();
   const k = _state.k ?? 0.3;

@@ -185,8 +185,9 @@ export async function renderChart(ctx, state, size, data, opts = {}) {
     ctx.fillRect(0, 0, w, h);
   }
 
-  // ── Clip to circle for all-sky
-  if (isAllSky) {
+  // ── Clip to circle for all-sky (unless showing below horizon)
+  const clipAllSky = isAllSky && !opts.showBelowHorizon;
+  if (clipAllSky) {
     ctx.save();
     ctx.beginPath();
     ctx.arc(cx, cy, R, 0, Math.PI * 2);
@@ -265,7 +266,7 @@ export async function renderChart(ctx, state, size, data, opts = {}) {
                            jd, lat, lon, baseNelm, k, moonPen, px(size, 1));
   }
 
-  if (isAllSky) {
+  if (clipAllSky) {
     ctx.restore(); // end clip
   }
 
