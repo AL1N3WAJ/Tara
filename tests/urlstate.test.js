@@ -107,7 +107,7 @@ function run(name, fn) {
   catch (e) { console.error(`  ✗ ${name}: ${e.message}`); failed++; }
 }
 
-console.log('\n=== Akash urlstate.js unit tests ===');
+console.log('\n=== Taradekho urlstate.js unit tests ===');
 run('parseHash full',       testParseHashFull);
 run('parseHash custom loc', testParseHashCustom);
 run('parseHash defaults',   testParseHashDefaults);

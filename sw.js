@@ -1,5 +1,5 @@
 /**
- * sw.js — Service Worker for Akash Star Chart
+ * sw.js — Service Worker for Taradekho Star Chart
  *
  * Strategy:
  *   - App shell & bright stars: Cache-first (precached on install)
@@ -12,7 +12,7 @@
 
 // ─── Cache name — CI injects the actual SHA ───────────────────────────────────
 const CACHE_VERSION = '__CACHE_VERSION__';   // replaced by deploy.yml
-const CACHE_NAME    = `akash-${CACHE_VERSION}`;
+const CACHE_NAME    = `taradekho-${CACHE_VERSION}`;
 
 // ─── App shell to precache ─────────────────────────────────────────────────────
 const PRECACHE = [
@@ -38,6 +38,8 @@ const PRECACHE = [
   './data/locations.json',
   './data/names_bn.json',
   './data/messier.json',
+  './data/milkyway.json',
+  './data/boundaries.json',
   './icons/icon-192.png',
   './icons/icon-512.png',
   './vendor/astronomy-engine/astronomy.browser.js',
@@ -73,7 +75,7 @@ self.addEventListener('activate', event => {
     caches.keys().then(keys =>
       Promise.all(
         keys
-          .filter(k => k.startsWith('akash-') && k !== CACHE_NAME)
+          .filter(k => (k.startsWith('akash-') || k.startsWith('taradekho-')) && k !== CACHE_NAME)
           .map(k => caches.delete(k))
       )
     ).then(() => self.clients.claim())

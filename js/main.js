@@ -1,11 +1,11 @@
 /**
- * main.js — Application entry point for Akash Star Chart
+ * main.js — Application entry point for Taradekho Star Chart
  *
  * Orchestrates: data loading, state init from URL hash, rendering loop,
  * user interaction (controls, search, zoom/pan, touch), live updates.
  */
 
-import { renderChart } from './render.js';
+import { renderChart, computeLayout, projectPoint } from './render.js';
 import { initTheme, applyTheme, getTheme } from './theme.js';
 import { parseHash, pushHash, getBase, parseDate, todayUTC, DEFAULT_LAYERS } from './urlstate.js';
 import { loadNames } from './names.js';
@@ -13,8 +13,10 @@ import { loadI18n, setUiLang, t, updateInfoPanel, updateVisibleTonightPanel,
          showInfoCard, openNamesEditor, setupSearch, setupLayerToggles,
          setupExportPanel, populateBortleSelect, setLocations, showToast } from './ui.js';
 import { bstToUtc, dateToJD, jdToGMST, gmstToLST, raDecToAltAz,
-         sunPosition, moonPhase, riseTransitSet, precess, toBanglaDate, toBanglaNum } from './astro.js';
-import { nelm as bortleNelm, constellationStatus, effectiveLimit, moonPenalty as calcMoonPenalty } from './visibility.js';
+         sunPosition, moonPhase, riseTransitSet, precess, toBanglaDate, toBanglaNum,
+         computeMoonPosition, computePlanetsAt } from './astro.js';
+import { nelm as bortleNelm, constellationStatus, effectiveLimit, isVisible, moonPenalty as calcMoonPenalty } from './visibility.js';
+import { getLabel } from './names.js';
 import { projectAllSky, unprojectAllSky } from './projection.js';
 
 // ─── Constants ────────────────────────────────────────────────────────────────
@@ -48,6 +50,7 @@ function scheduleRender() {
   requestAnimationFrame(async () => {
     _renderPending = false;
     if (!_state) return;
+    canvas.dataset.mode = _state.mode;   // lets CSS square the corners outside all-sky mode
     const size = { w: canvas.width, h: canvas.height };
     // Compute planets from astronomy-engine if available
     _planets = computePlanets(_state);
@@ -74,10 +77,14 @@ function _updateComputedInfo() {
   const sunPos   = sunPosition(jd);
   const sunAltAz = raDecToAltAz(sunPos.ra, sunPos.dec, jd, lat, lon);
   const moon     = moonPhase(jd);
-  const moonRa   = (_state.hour < 6 ? sunPos.ra + 10 : sunPos.ra + 12) % 24;
-  const moonDec  = -sunPos.dec * 0.85;
+  const moonEq   = computeMoonPosition(jd, utcDate, lat, lon);
+  const moonRa   = moonEq.ra;
+  const moonDec  = moonEq.dec;
   const moonAltAz = raDecToAltAz(moonRa, moonDec, jd, lat, lon);
-  const baseNelm = bortleNelm(_state.bortle);
+  const baseNelm = _baseNelm();
+  const k        = _state.k ?? 0.3;
+  const moonPen  = _state.moonPenaltyEnabled
+    ? calcMoonPenalty(moon.fraction, moonAltAz.alt, 0, 45, moonAltAz.az, true) : 0;
 
   const polarisAltAz = raDecToAltAz(2.5303, 89.264, jd, lat, lon); // Polaris RA/Dec approx.
 
@@ -107,24 +114,30 @@ function _updateComputedInfo() {
     const el = document.getElementById('bn-date-display');
     if (el) el.textContent = `${bd.monthName} ${_state.bnNums ? toBanglaNum(bd.day) : bd.day}, ${_state.bnNums ? toBanglaNum(bd.year) : bd.year}`;
   }
+
+  // Visible Tonight panel (memoised: only recompute when inputs change)
+  const key = [_state.date, _state.hour, _state.minute, lat, lon, baseNelm, k, moonPen.toFixed(2), _state.lang, _state.bnNums].join('|');
+  if (key !== _vtKey) {
+    _vtKey = key;
+    const starMap = new Map(_data.stars.map(st => [st[0], st]));
+    updateVisibleTonightPanel(_data.constellations, starMap, _state,
+      { jd, lat, lon, baseNelm, k, moonPen },
+      id => { applyState({ mode: 'constellation', conId: id }); _syncFormValues(); });
+  }
+}
+
+let _vtKey = '';
+
+/** Base NELM honouring the custom-NELM slider. */
+function _baseNelm() {
+  return _state.bortle === 'custom' && _state.nelm != null ? _state.nelm : bortleNelm(_state.bortle);
 }
 
 // ─── Planet computation ───────────────────────────────────────────────────────
 function computePlanets(state) {
-  // If astronomy-engine is loaded, use it; else return precomputed approximate positions
-  if (window.Astronomy) {
-    const { year, month, day } = parseDate(state.date);
-    const utcDate = bstToUtc(year, month, day, state.hour, state.minute, 0);
-    const astro   = window.Astronomy;
-    const bodies  = ['Mercury', 'Venus', 'Mars', 'Jupiter', 'Saturn', 'Uranus', 'Neptune'];
-    return bodies.map(name => {
-      try {
-        const eq  = astro.Equator(name, utcDate, null, true, true);
-        return { name, ra: eq.ra, dec: eq.dec, mag: 0, bv: 0 };
-      } catch { return null; }
-    }).filter(Boolean);
-  }
-  return [];
+  const { year, month, day } = parseDate(state.date);
+  const utcDate = bstToUtc(year, month, day, state.hour, state.minute, 0);
+  return computePlanetsAt(utcDate, state.lat, state.lon);   // [] if astronomy-engine unavailable
 }
 
 // ─── Faint star lazy loading ──────────────────────────────────────────────────
@@ -168,6 +181,7 @@ async function loadData() {
 function applyState(newState) {
   _state = { ..._state, ...newState };
   pushHash(_state);
+  _syncConditionalUI();
   maybeLoadFaintStars(_state);
   scheduleRender();
 }
@@ -295,6 +309,10 @@ function wireControls() {
   document.getElementById('fov-slider')?.addEventListener('input', e =>
     applyState({ fov: parseInt(e.target.value, 10) }));
 
+  // Constellation selector (Constellation mode)
+  document.getElementById('constellation-select')?.addEventListener('change', e =>
+    applyState({ conId: e.target.value }));
+
   // Show below horizon
   document.getElementById('show-below')?.addEventListener('change', e =>
     applyState({ showBelowHorizon: e.target.checked }));
@@ -420,56 +438,144 @@ function wireCanvasInteraction() {
 }
 
 function _handleCanvasTap(rawX, rawY) {
-  if (!_state || _state.mode !== 'allsky') return;
+  if (!_state) return;
   const size = { w: canvas.width, h: canvas.height };
-  const cx = size.w / 2, cy = size.h / 2;
+  const cx0 = size.w / 2, cy0 = size.h / 2;
   // Invert zoom & pan
-  const x = (rawX - cx - _panX) / _zoom + cx;
-  const y = (rawY - cy - _panY) / _zoom + cy;
+  const x = (rawX - cx0 - _panX) / _zoom + cx0;
+  const y = (rawY - cy0 - _panY) / _zoom + cy0;
 
-  const R = Math.min(size.w, size.h) / 2 - 44 * (size.w / 800);
   const { year, month, day } = parseDate(_state.date);
-  const jd = dateToJD(bstToUtc(year, month, day, _state.hour, _state.minute, 0));
+  const utcDate = bstToUtc(year, month, day, _state.hour, _state.minute, 0);
+  const jd  = dateToJD(utcDate);
+  const { lat, lon } = _state;
+  const baseNelm = _baseNelm();
+  const k = _state.k ?? 0.3;
+  const data = { ..._data, planets: _planets };
+  const layout = computeLayout(_state, size, data, jd, lat, lon);
 
-  // Find nearest star within tolerance
-  let best = null, bestDist = 18 / _zoom; // px
-  for (const star of [...(_data.stars || []), ...(_data.faintStars || [])]) {
-    const ep = precess(star[1], star[2], jd);
-    const aa = raDecToAltAz(ep.ra, ep.dec, jd, _state.lat, _state.lon);
-    if (aa.alt < 3) continue;
-    const p  = projectAllSky(aa.alt, aa.az, cx, cy, R, _state.proj);
-    const d  = Math.hypot(p.x - x, p.y - y);
-    if (d < bestDist && star[3] <= bortleNelm(_state.bortle)) {
-      bestDist = d; best = { star, aa };
+  const moonPhaseData = moonPhase(jd);
+  const moonEq = computeMoonPosition(jd, utcDate, lat, lon);
+  const moonAA = raDecToAltAz(moonEq.ra, moonEq.dec, jd, lat, lon);
+  const moonPen = _state.moonPenaltyEnabled
+    ? calcMoonPenalty(moonPhaseData.fraction, moonAA.alt, 0, 45, moonAA.az, true) : 0;
+
+  const minAlt = _state.showBelowHorizon ? -90 : 0;
+  const hitR = (18 * (window.devicePixelRatio || 1)) / _zoom;
+  let best = null, bestScore = hitR;
+
+  const consider = (ra, dec, mag, info, bonus = 0, visibleCheck = true) => {
+    const ep = precess(ra, dec, jd);
+    const aa = raDecToAltAz(ep.ra, ep.dec, jd, lat, lon);
+    if (aa.alt < minAlt) return;
+    if (visibleCheck && !isVisible(mag, aa.alt, baseNelm, k, moonPen)) return;
+    const p = projectPoint(aa.alt, aa.az, layout, _state, size);
+    if (!p.visible) return;
+    const score = Math.hypot(p.x - x, p.y - y) - bonus;
+    if (score < bestScore) { bestScore = score; best = { ...info, mag, alt: aa.alt, az: aa.az }; }
+  };
+
+  for (const st of [...(_data.stars || []), ...(_data.faintStars || [])]) {
+    consider(st[1], st[2], st[3],
+      { name: st[5] || st[6] || `HIP ${st[0]}`, category: 'stars', con: st[7] });
+  }
+  for (const m of (_data.messier || [])) {
+    consider(m[1], m[2], m[3], { name: m[5] || m[0], category: 'misc', con: m[4] }, 3);
+  }
+  for (const pl of _planets) {
+    // Planet positions are already of-date: compute alt/az directly
+    const aa = raDecToAltAz(pl.ra, pl.dec, jd, lat, lon);
+    if (aa.alt < minAlt || pl.mag > effectiveLimit(baseNelm, aa.alt, k, moonPen)) continue;
+    const p = projectPoint(aa.alt, aa.az, layout, _state, size);
+    if (!p.visible) continue;
+    const score = Math.hypot(p.x - x, p.y - y) - 6;
+    if (score < bestScore) { bestScore = score; best = { name: pl.name, category: 'planets', mag: pl.mag, alt: aa.alt, az: aa.az }; }
+  }
+  if (moonAA.alt >= minAlt) {
+    const p = projectPoint(moonAA.alt, moonAA.az, layout, _state, size);
+    const score = Math.hypot(p.x - x, p.y - y) - 8;
+    if (p.visible && score < bestScore) {
+      bestScore = score;
+      best = { name: 'Moon', category: 'misc', mag: -12.7, alt: moonAA.alt, az: moonAA.az };
     }
   }
 
   if (best) {
-    showInfoCard({
-      name: best.star[5] || best.star[6] || `HIP ${best.star[0]}`,
-      category: 'stars',
-      mag: best.star[3],
-      alt: best.aa.alt,
-      az:  best.aa.az,
-      con: best.star[7],
-    }, _state, {});
+    showInfoCard(best, _state, { k, moonPen });
   } else {
     document.getElementById('info-card')?.style.setProperty('display', 'none');
   }
 }
 
+// ─── Form ⇄ state synchronisation ─────────────────────────────────────────────
+function _setVal(id, v) { const el = document.getElementById(id); if (el && v != null) el.value = String(v); }
+function _setChecked(id, v) { const el = document.getElementById(id); if (el) el.checked = !!v; }
+function _setRadio(name, v) {
+  document.querySelectorAll(`[name="${name}"]`).forEach(r => { r.checked = r.value === String(v); });
+}
+let _conSelectLang = null;
+
+function _populateConstellationSelect() {
+  const sel = document.getElementById('constellation-select');
+  if (!sel || !_data.constellations.length) return;
+  if (_conSelectLang === _state.lang && sel.options.length) return;
+  _conSelectLang = _state.lang;
+  const items = _data.constellations.map(c => {
+    const [a, b] = getLabel(_state.lang, c.name, 'constellations');
+    return { id: c.id, text: b && b !== a ? `${a} · ${b}` : a, sort: c.name };
+  }).sort((x, y) => x.sort.localeCompare(y.sort));
+  sel.innerHTML = items.map(i => `<option value="${i.id}">${i.text}</option>`).join('');
+}
+
+/** Show/hide controls that only apply in some states. */
+function _syncConditionalUI() {
+  const s = _state;
+  if (!s) return;
+  const toggle = (id, show) => document.getElementById(id)?.classList.toggle('hidden', !show);
+  toggle('custom-nelm', s.bortle === 'custom');
+  toggle('directional-controls', s.mode === 'directional');
+  toggle('constellation-controls', s.mode === 'constellation');
+  toggle('custom-latlon', s.loc === 'custom');
+}
+
 function _syncFormValues() {
   const s = _state;
   if (!s) return;
-  const d = document.getElementById('input-date');
-  const tm = document.getElementById('input-time');
-  const ls = document.getElementById('lang-select');
-  if (d) d.value = s.date;
-  if (tm) tm.value = `${String(s.hour).padStart(2,'0')}:${String(s.minute).padStart(2,'0')}`;
-  if (ls) ls.value = s.lang;
-  document.querySelectorAll('[name="label-lang"]').forEach(r => {
-    r.checked = r.value === s.lang;
-  });
+  const pad = n => String(n).padStart(2, '0');
+  _populateConstellationSelect();
+
+  _setVal('location-select', s.loc);
+  _setVal('input-lat', s.lat);
+  _setVal('input-lon', s.lon);
+  _setVal('input-date', s.date);
+  _setVal('input-time', `${pad(s.hour)}:${pad(s.minute)}`);
+  _setVal('time-slider', s.hour * 60 + s.minute);
+  const td = document.getElementById('time-display');
+  if (td) td.textContent = `${pad(s.hour)}:${pad(s.minute)} BST`;
+
+  _setVal('bortle-select', s.bortle);
+  const nelmVal = s.nelm ?? bortleNelm(s.bortle === 'custom' ? 5 : s.bortle);
+  _setVal('nelm-slider', nelmVal);
+  const no = document.getElementById('nelm-output'); if (no) no.textContent = Number(nelmVal).toFixed(1);
+  const kv = s.k ?? 0.3;
+  _setVal('k-slider', kv);
+  const ko = document.getElementById('k-output'); if (ko) ko.textContent = Number(kv).toFixed(2);
+  _setChecked('moon-penalty', s.moonPenaltyEnabled);
+
+  _setVal('lang-select', s.lang);
+  _setRadio('label-lang', s.lang);
+  _setChecked('bn-nums', s.bnNums);
+  _setChecked('bn-cal', s.bnCal);
+
+  _setRadio('chart-mode', s.mode);
+  _setRadio('projection', s.proj);
+  _setRadio('direction', s.dir);
+  _setVal('fov-slider', s.fov);
+  const fo = document.getElementById('fov-output'); if (fo) fo.textContent = `${s.fov}°`;
+  _setChecked('show-below', s.showBelowHorizon);
+  _setVal('constellation-select', s.conId);
+
+  _syncConditionalUI();
 }
 
 // ─── Service Worker update toast ──────────────────────────────────────────────

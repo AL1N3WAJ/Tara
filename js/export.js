@@ -48,10 +48,10 @@ function footerText(state, locationName, data) {
     const bnDate = state.bnNums
       ? `${toBanglaNum(year)} ${toBanglaNum(month)} ${toBanglaNum(day)}`
       : `${year} ${month} ${day}`;
-    return `${loc}  ·  ${bnDate}  ·  ${timeS}  ·  ${bortleS}  ·  Akash Star Chart`;
+    return `${loc}  ·  ${bnDate}  ·  ${timeS}  ·  ${bortleS}  ·  তারা দেখো · Taradekho`;
   }
 
-  return `${loc}  ·  ${dateS}  ·  ${timeS}  ·  ${bortleS}  ·  Akash Star Chart`;
+  return `${loc}  ·  ${dateS}  ·  ${timeS}  ·  ${bortleS}  ·  তারা দেখো · Taradekho`;
 }
 
 /**
@@ -94,12 +94,12 @@ export async function renderToBlob(state, data, size, format = 'png', quality = 
   });
 }
 
-/** Build a filename like akash_2026-12-15_2100_dhaka_bortle8.png */
+/** Build a filename like taradekho_2026-12-15_2100_dhaka_bortle8.png */
 function buildFilename(state, locationKey, format = 'png') {
   const t = `${pad2(state.hour)}${pad2(state.minute)}`;
   const loc = locationKey || 'custom';
   const b   = state.bortle === 'custom' ? `nelm${state.nelm}` : `bortle${state.bortle}`;
-  return `akash_${state.date}_${t}_${loc}_${b}.${format}`;
+  return `taradekho_${state.date}_${t}_${loc}_${b}.${format}`;
 }
 
 // ─── Single export ────────────────────────────────────────────────────────────
@@ -195,7 +195,7 @@ export async function exportMonth(baseState, year, month, frequency, data, opts 
 
   const zipBlob = await zip.generateAsync({ type: 'blob' });
   const mn      = String(month).padStart(2, '0');
-  _download(zipBlob, `akash_${year}-${mn}_${locKey}.zip`);
+  _download(zipBlob, `taradekho_${year}-${mn}_${locKey}.zip`);
 }
 
 // ─── Year batch export ────────────────────────────────────────────────────────
@@ -233,11 +233,11 @@ export async function exportYear(baseState, year, data, opts = {}) {
 
   if (opts.poster) {
     const posterBlob = await _buildPoster(blobs, year, baseState, data, opts);
-    zip.file(`akash_${year}_${locKey}_poster.${format}`, posterBlob);
+    zip.file(`taradekho_${year}_${locKey}_poster.${format}`, posterBlob);
   }
 
   const zipBlob = await zip.generateAsync({ type: 'blob' });
-  _download(zipBlob, `akash_${year}_${locKey}.zip`);
+  _download(zipBlob, `taradekho_${year}_${locKey}.zip`);
 }
 
 /** Build a 4×3 poster image from 12 month thumbnails. */
@@ -320,11 +320,11 @@ export async function shareChart(state, data, opts = {}) {
   const size = opts.size || { w: 1080, h: 1080 };
   const blob = await renderToBlob(state, data, size, 'png', 0.92, opts.locationName, true);
 
-  if (navigator.share && navigator.canShare?.({ files: [new File([blob], 'akash.png', { type: 'image/png' })] })) {
+  if (navigator.share && navigator.canShare?.({ files: [new File([blob], 'taradekho.png', { type: 'image/png' })] })) {
     await navigator.share({
-      title:  'Akash Star Chart',
+      title:  'তারা দেখো · Taradekho',
       text:   `Sky chart for ${state.date} from ${opts.locationName || 'Bangladesh'}`,
-      files:  [new File([blob], 'akash.png', { type: 'image/png' })],
+      files:  [new File([blob], 'taradekho.png', { type: 'image/png' })],
     });
     return;
   }

@@ -17,13 +17,13 @@ export function applyTheme(name) {
   root.dataset.theme = name;
   const meta = document.querySelector('meta[name="theme-color"]');
   if (meta) meta.content = name === 'red' ? '#000000' : '#18222F';
-  try { localStorage.setItem('akash-theme', name); } catch { /* private mode */ }
+  try { localStorage.setItem('taradekho-theme', name); } catch { /* private mode */ }
   _cache = null;
 }
 
 export function initTheme() {
   let saved = null;
-  try { saved = localStorage.getItem('akash-theme'); } catch { /* ignore */ }
+  try { saved = localStorage.getItem('taradekho-theme') ?? localStorage.getItem('akash-theme'); } catch { /* ignore */ }
   applyTheme(saved === 'red' ? 'red' : 'dark');
 }
 

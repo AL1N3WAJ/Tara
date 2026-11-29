@@ -1,6 +1,6 @@
 {
-  "name": "আকাশ · Akash — Bangladesh Star Chart",
-  "short_name": "Akash",
+  "name": "তারা দেখো · Taradekho — Bangladesh Star Chart",
+  "short_name": "Taradekho",
   "description": "Star chart and constellation chart for Bangladesh — Bangla and English, Bortle-scale filtering, offline-capable PWA.",
   "start_url": "./",
   "scope": "./",

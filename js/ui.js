@@ -5,9 +5,9 @@
  */
 
 import { setPrintMode } from './theme.js';
-import { BORTLE_PRESETS, nelm as bortleNelm } from './visibility.js';
+import { BORTLE_PRESETS, nelm as bortleNelm, constellationStatus, effectiveLimit } from './visibility.js';
 import { getLabel, allNamesForEditor, setUserBn, clearUserBn, exportMergedNames, importNames } from './names.js';
-import { toBanglaNum, toBanglaDate } from './astro.js';
+import { toBanglaNum, toBanglaDate, precess, raDecToAltAz, riseTransitSet } from './astro.js';
 import { pushHash, DEFAULT_LAYERS } from './urlstate.js';
 import { exportSingle, exportMonth, exportYear, shareChart } from './export.js';
 
@@ -123,7 +123,7 @@ function _fmtTime(utcHours, state) {
 
 // ─── Visible tonight panel ────────────────────────────────────────────────────
 
-export function updateVisibleTonightPanel(constellations, starMap, state, computed) {
+export function updateVisibleTonightPanel(constellations, starMap, state, computed, onSelect) {
   const container = document.getElementById('visible-tonight');
   if (!container) return;
 
@@ -132,23 +132,35 @@ export function updateVisibleTonightPanel(constellations, starMap, state, comput
 
   const rows = [];
   for (const con of (constellations || [])) {
-    if (!con.lines || !con.ra) continue;
-    // Check if above horizon
-    const { alt } = { alt: 10 }; // simplified: use centre point
+    if (!con.lines || con.ra == null) continue;
+
+    // Altitude of the figure's centre point
+    const ep = precess(con.ra, con.dec, jd);
+    const { alt } = raDecToAltAz(ep.ra, ep.dec, jd, lat, lon);
     if (alt < 5) continue;
 
-    const rts   = computed.conRTS?.[con.id] || {};
-    const stat  = computed.conStatus?.[con.id] || { status: 'hidden', ratio: 0 };
+    // Visibility of the figure stars at this time and sky darkness
+    const figure = [...new Set(con.lines.flat())]
+      .map(id => starMap.get(id))
+      .filter(Boolean)
+      .map(st => {
+        const e = precess(st[1], st[2], jd);
+        return { mag: st[3], alt: raDecToAltAz(e.ra, e.dec, jd, lat, lon).alt };
+      });
+    const stat = constellationStatus(figure, baseNelm, k, moonPen);
     if (stat.status === 'hidden') continue;
 
-    rows.push({ con, stat, rts });
+    rows.push({ con, stat, alt, rts: riseTransitSet(con.ra, con.dec, jd, lat, lon) });
   }
 
-  rows.sort((a, b) => (b.stat.ratio - a.stat.ratio));
+  // Fully visible first, then by altitude
+  rows.sort((a, b) => (b.stat.ratio - a.stat.ratio) || (b.alt - a.alt));
 
   for (const { con, stat, rts } of rows) {
     const div = document.createElement('div');
     div.className = `vt-row vt-${stat.status}`;
+    div.tabIndex = 0;
+    div.setAttribute('role', 'button');
 
     const labels = getLabel(state.lang, con.name, 'constellations');
     const badge  = stat.status === 'full'
@@ -158,8 +170,15 @@ export function updateVisibleTonightPanel(constellations, starMap, state, comput
     div.innerHTML = `
       <span class="vt-name">${labels[0]}<small>${labels[1] || ''}</small></span>
       ${badge}
-      <span class="vt-time">${rts.rise != null ? _fmtTime(rts.rise, state) : ''} – ${rts.set != null ? _fmtTime(rts.set, state) : ''}</span>
+      <span class="vt-time">${rts?.rise != null ? _fmtTime(rts.rise, state) : ''} – ${rts?.set != null ? _fmtTime(rts.set, state) : ''}</span>
     `;
+    if (onSelect) {
+      div.style.cursor = 'pointer';
+      div.addEventListener('click', () => onSelect(con.id));
+      div.addEventListener('keydown', e => {
+        if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onSelect(con.id); }
+      });
+    }
     container.appendChild(div);
   }
 
@@ -175,7 +194,12 @@ export function showInfoCard(obj, state, computed) {
   if (!card) return;
 
   const labels = getLabel(state.lang, obj.name, obj.category);
-  const baseNelm = bortleNelm(state.bortle);
+  const baseNelm = state.bortle === 'custom' && state.nelm != null
+    ? state.nelm : bortleNelm(state.bortle);
+  const k       = computed?.k ?? state.k ?? 0.3;
+  const moonPen = computed?.moonPen ?? 0;
+  const limit   = effectiveLimit(baseNelm, obj.alt ?? 90, k, moonPen);
+  const isVis   = obj.mag != null && obj.mag <= limit && (obj.alt ?? 0) > 0;
 
   card.innerHTML = `
     <button class="info-card-close" aria-label="Close">×</button>
@@ -187,7 +211,7 @@ export function showInfoCard(obj, state, computed) {
       <dt>${t('azimuth')}</dt>    <dd>${obj.az?.toFixed(1) ?? '—'}°</dd>
       ${obj.con ? `<dt>${t('constellation')}</dt><dd>${obj.con}</dd>` : ''}
       <dt>${t('visible')}</dt>
-      <dd>${obj.mag <= baseNelm ? t('yes') : t('no')} (${t('atBortle')} ${state.bortle})</dd>
+      <dd>${isVis ? t('yes') : t('no')} (${t('atBortle')} ${state.bortle === 'custom' ? `NELM ${baseNelm.toFixed(1)}` : state.bortle})</dd>
     </dl>
   `;
   card.style.display = 'block';

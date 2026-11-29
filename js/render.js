@@ -1,5 +1,5 @@
 /**
- * render.js — Canvas rendering engine for Akash Star Chart
+ * render.js — Canvas rendering engine for Taradekho Star Chart
  *
  * Single entry point: renderChart(ctx, state, size, data)
  * Reused for on-screen display AND off-screen export.
@@ -13,7 +13,7 @@
  */
 
 import { raDecToAltAz, bstToUtc, dateToJD, jdToGMST, gmstToLST,
-         sunPosition, moonPhase, twilightType, toBanglaNum, precess } from './astro.js';
+         sunPosition, moonPhase, twilightType, toBanglaNum, precess, computeMoonPosition } from './astro.js';
 import { projectAllSky, projectDirectional, fitConstellationView,
          gridLines, eclipticPath, equatorPath } from './projection.js';
 import { effectiveLimit, starRadius, bvToColor,
@@ -72,6 +72,36 @@ function project(alt, az, cx, cy, R, proj, mode, state, size) {
   return projectAllSky(alt, az, cx, cy, R, proj);
 }
 
+/**
+ * Chart layout {cx, cy, R}. All-sky/directional use the canvas centre; in
+ * constellation mode the selected figure is fitted to the viewport.
+ * Shared by renderChart and the tap hit-tester so both agree on geometry.
+ */
+export function computeLayout(state, size, data, jd, lat, lon) {
+  const { w, h } = size;
+  let cx = w / 2, cy = h / 2, R = Math.min(w, h) / 2 - px(size, 44);
+  if (state.mode === 'constellation' && data?.constellations) {
+    const con = data.constellations.find(c => c.id === state.conId);
+    if (con?.lines) {
+      const starMap = buildStarMap([...(data.stars || []), ...(data.faintStars || [])]);
+      const pts = [];
+      for (const id of new Set(con.lines.flat())) {
+        const st = starMap.get(id);
+        if (!st) continue;
+        const ep = precess(st[1], st[2], jd);
+        pts.push(raDecToAltAz(ep.ra, ep.dec, jd, lat, lon));
+      }
+      if (pts.length) ({ cx, cy, R } = fitConstellationView(pts, w, h, px(size, 60)));
+    }
+  }
+  return { cx, cy, R };
+}
+
+/** Project (alt, az) with the active mode/layout — used by hit-testing. */
+export function projectPoint(alt, az, layout, state, size) {
+  return project(alt, az, layout.cx, layout.cy, layout.R, state.proj, state.mode, state, size);
+}
+
 function datePartsFromState(state) {
   const [y, m, d] = state.date.split('-').map(Number);
   return { year: y, month: m, day: d };
@@ -96,22 +126,22 @@ export async function renderChart(ctx, state, size, data, opts = {}) {
 
   const { w, h } = size;
   const mode     = state.mode || 'allsky';
-  const isAllSky = mode === 'allsky' || mode === 'constellation';
+  const isAllSky = mode === 'allsky';
+  const isConst  = mode === 'constellation';
   const layers   = new Set(state.layers || []);
   const zoom     = opts.zoom || 1;
   const panX     = opts.panX || 0;
   const panY     = opts.panY || 0;
 
   // ── Layout (44px margin so N/E/S/W compass labels are always clearly visible)
-  const cx = w / 2;
-  const cy = h / 2;
-  const R  = Math.min(w, h) / 2 - px(size, 44);
+  const cx0 = w / 2;
+  const cy0 = h / 2;
 
   // Apply zoom & pan transform to the chart
   ctx.save();
-  ctx.translate(cx + panX, cy + panY);
+  ctx.translate(cx0 + panX, cy0 + panY);
   ctx.scale(zoom, zoom);
-  ctx.translate(-cx, -cy);
+  ctx.translate(-cx0, -cy0);
 
   // ── Time / JD
   const { year, month, day } = datePartsFromState(state);
@@ -126,6 +156,9 @@ export async function renderChart(ctx, state, size, data, opts = {}) {
     : bortleNelm(state.bortle);
   const k = state.k ?? 0.3;
 
+  // ── Layout (constellation mode fits the selected figure)
+  const { cx, cy, R } = computeLayout(state, size, data, jd, lat, lon);
+
   // ── Sun position & twilight
   const sunPos    = sunPosition(jd);
   const sunAltAz  = raDecToAltAz(sunPos.ra, sunPos.dec, jd, lat, lon);
@@ -134,9 +167,8 @@ export async function renderChart(ctx, state, size, data, opts = {}) {
   // ── Moon
   const moonPhaseData = moonPhase(jd);
   // Simple Moon position (use Sun opposition approximate)
-  const moonRa  = (sunPos.ra + 12) % 24;    // very approximate: near opposition at full moon
-  const moonDec = -sunPos.dec * 0.9;         // approximate
-  const moonAltAz = raDecToAltAz(moonRa, moonDec, jd, lat, lon);
+  const moonEq    = computeMoonPosition(jd, utcDate, lat, lon);
+  const moonAltAz = raDecToAltAz(moonEq.ra, moonEq.dec, jd, lat, lon);
   const moonPen   = state.moonPenaltyEnabled
     ? calcMoonPenalty(moonPhaseData.fraction, moonAltAz.alt, 0, 45, moonAltAz.az, true)
     : 0;
@@ -240,6 +272,8 @@ export async function renderChart(ctx, state, size, data, opts = {}) {
   // ── Horizon ring & compass labels (outside clip)
   if (isAllSky) {
     drawHorizon(ctx, cx, cy, R, state, size, layers, px(size, 1));
+  } else if (isConst) {
+    drawConstellationNotice(ctx, data, state, size, jd, lat, lon);
   } else if (layers.has('compass')) {
     // Directional mode compass badge at top-center
     const dirObj = COMPASS.find(c => c.en === state.dir) || COMPASS[0];
@@ -348,6 +382,27 @@ function drawStars(ctx, stars, cx, cy, R, proj, mode, state, size,
   }
 }
 
+// Message when the chosen constellation is entirely below the horizon
+function drawConstellationNotice(ctx, data, state, size, jd, lat, lon) {
+  const con = (data.constellations || []).find(c => c.id === state.conId);
+  if (!con?.lines) return;
+  const starMap = buildStarMap([...(data.stars || []), ...(data.faintStars || [])]);
+  const anyUp = [...new Set(con.lines.flat())].some(id => {
+    const st = starMap.get(id); if (!st) return false;
+    const ep = precess(st[1], st[2], jd);
+    return raDecToAltAz(ep.ra, ep.dec, jd, lat, lon).alt > -5;
+  });
+  if (anyUp) return;
+  const pal = getPalette();
+  const txt = state.lang === 'en' ? 'Below the horizon at this time'
+            : state.lang === 'bn' ? 'এই সময়ে দিগন্তের নিচে'
+            : 'এই সময়ে দিগন্তের নিচে · Below the horizon';
+  ctx.font = `600 ${px(size, 14)}px "Noto Sans Bengali", "Inter", sans-serif`;
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.fillStyle = pal.textMuted;
+  ctx.fillText(txt, size.w / 2, size.h / 2);
+}
+
 // ─── Constellation lines ──────────────────────────────────────────────────────
 
 function drawConstellLines(ctx, data, cx, cy, R, proj, mode, state, size,
@@ -422,9 +477,10 @@ function drawConstellationNames(ctx, constellations, cx, cy, R, proj, mode, stat
                                  jd, lat, lon, baseNelm, k, moonPen, lw) {
   for (const con of constellations) {
     if (!con.ra || !con.dec) continue;
+    if (state.mode === 'constellation' && con.id !== state.conId) continue;
     const ep = precess(con.ra, con.dec, jd);
     const { alt, az } = raDecToAltAz(ep.ra, ep.dec, jd, lat, lon);
-    if (alt < 5) continue;
+    if (alt < (state.mode === 'constellation' ? -90 : 5)) continue;
 
     const { x, y, visible } = project(alt, az, cx, cy, R, proj, mode, state, size);
     if (!visible) continue;

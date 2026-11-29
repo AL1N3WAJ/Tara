@@ -1,6 +1,6 @@
 # Data & Third-Party Asset Licenses
 
-Akash bundles astronomical catalogs, libraries, and fonts so the application works 100% offline with zero external CDN requests.
+Taradekho bundles astronomical catalogs, libraries, and fonts so the application works 100% offline with zero external CDN requests.
 
 ## 1. Astronomical Data (`/data/`)
 

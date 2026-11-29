@@ -1,6 +1,6 @@
-# Contributing to আকাশ / Akash
+# Contributing to তারা দেখো / Taradekho
 
-Thank you for helping improve Akash! We especially welcome **Bangla (বাংলা) astronomical names** for stars, constellations, and deep-sky objects.
+Thank you for helping improve Taradekho! We especially welcome **Bangla (বাংলা) astronomical names** for stars, constellations, and deep-sky objects.
 
 ---
 
@@ -18,7 +18,7 @@ You can contribute Bangla names in two ways:
    - **Confidence** (High / Medium / Low)
 
 ### Option 2: Edit `data/names_bn.json` via Pull Request (PR)
-1. Use the built-in **Names Editor (✏️)** inside the Akash web app to add/edit Bangla names and click **"Export for GitHub PR"**.
+1. Use the built-in **Names Editor (✏️)** inside the Taradekho web app to add/edit Bangla names and click **"Export for GitHub PR"**.
 2. Or edit `data/names_bn.json` directly:
    ```json
    {
@@ -43,7 +43,7 @@ You can contribute Bangla names in two ways:
 
 ## বাংলায় নির্দেশিকা (Bangla Guide)
 
-আকাশ (Akash) প্রকল্পে তারা ও নক্ষত্রমণ্ডলের বাংলা নাম যোগ করতে চাইলে:
+তারা দেখো (Taradekho) প্রকল্পে তারা ও নক্ষত্রমণ্ডলের বাংলা নাম যোগ করতে চাইলে:
 
 ১. **সহজ উপায় (Issue ফর্ম)**: GitHub-এ `Issues → New Issue → Bangla Name Suggestion` ফর্মটি পূরণ করুন। ইংরেজি নাম, বাংলা নাম, উৎস (বই, পঞ্জিকা বা ওয়েবসাইট) এবং আপনার আস্থার মাত্রা উল্লেখ করুন।
 ২. **Pull Request (PR)**: অ্যাপের ভেতরের **Names Editor** ব্যবহার করে বাংলা নাম লিখে **Export for GitHub PR** বাটনে ক্লিক করে `data/names_bn.json` ফাইলটি ডাউনলোড করুন এবং GitHub-এ PR পাঠান।

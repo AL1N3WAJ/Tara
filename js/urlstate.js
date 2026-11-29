@@ -141,7 +141,7 @@ export function pushHash(state) {
 
 /**
  * Returns the base URL that resolves relative assets correctly,
- * whether served from / or from /akash/ etc.
+ * whether served from / or from /Taradekho/ etc.
  */
 export function getBase() {
   // Find the directory of the current script / page

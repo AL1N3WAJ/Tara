@@ -113,5 +113,6 @@
   "lowOnHorizon": "Low on horizon",
   "partialBadge": "আংশিক / Partial",
   "nightVision": "Night Vision (Red)",
-  "invertPrint": "Invert for Printing (White Background)"
+  "invertPrint": "Invert for Printing (White Background)",
+  "selectConstellation": "Constellation"
 }

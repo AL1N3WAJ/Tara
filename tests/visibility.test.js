@@ -145,7 +145,7 @@ function run(name, fn) {
   catch (e) { console.error(`  ✗ ${name}: ${e.message}`); failed++; }
 }
 
-console.log('\n=== Akash visibility.js unit tests ===');
+console.log('\n=== Taradekho visibility.js unit tests ===');
 run('BORTLE_PRESETS sanity',   testBortlePresets);
 run('nelm() lookup',           testNelm);
 run('effectiveLimit formula',  testEffectiveLimit);

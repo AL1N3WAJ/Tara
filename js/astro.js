@@ -1,5 +1,5 @@
 /**
- * astro.js — Core astronomical calculations for Akash Star Chart
+ * astro.js — Core astronomical calculations for Taradekho Star Chart
  *
  * Pipeline:
  *   Local time (Asia/Dhaka, UTC+6) → UTC → Julian Date → GMST → LST → Hour Angle → Alt/Az
@@ -258,14 +258,14 @@ function moonPhaseName(age) {
 }
 
 function moonPhaseNameBn(age) {
-  if (age < 1.85)  return 'অমাবস্যা';
-  if (age < 7.38)  return 'শুক্লপক্ষ (কৃষ্ণচাঁদ)';
-  if (age < 9.22)  return 'প্রথমা তিথি';
-  if (age < 14.77) return 'শুক্লপক্ষ';
-  if (age < 16.61) return 'পূর্ণিমা';
-  if (age < 22.15) return 'কৃষ্ণপক্ষ';
-  if (age < 24.00) return 'শেষ প্রহর';
-  if (age < 29.53) return 'কৃষ্ণচাঁদ';
+  if (age < 1.85)  return 'অমাবস্যা';                 // New Moon
+  if (age < 7.38)  return 'শুক্ল প্রতিপদ (শুক্লপক্ষ)';   // Waxing Crescent
+  if (age < 9.22)  return 'শুক্লা অষ্টমী';              // First Quarter
+  if (age < 14.77) return 'শুক্লপক্ষ';                   // Waxing Gibbous
+  if (age < 16.61) return 'পূর্ণিমা';                    // Full Moon
+  if (age < 22.15) return 'কৃষ্ণপক্ষ';                   // Waning Gibbous
+  if (age < 24.00) return 'কৃষ্ণা অষ্টমী';              // Last Quarter
+  if (age < 29.53) return 'কৃষ্ণপক্ষ (কৃষ্ণ চতুর্দশী)';  // Waning Crescent
   return 'অমাবস্যা';
 }
 
@@ -375,4 +375,57 @@ export function hmsToH(h, m, s) { return h + m / 60 + s / 3600; }
 export function dmsToD(d, m, s) {
   const sign = d < 0 ? -1 : 1;
   return sign * (Math.abs(d) + m / 60 + s / 3600);
+}
+
+
+// ─── Moon position ────────────────────────────────────────────────────────────
+
+/** Low-precision analytic Moon (Meeus ch. 47, main terms; ~0.3° accuracy). */
+function moonPositionAnalytic(jd) {
+  const T  = (jd - J2000) / 36525;
+  const Lp = mod360(218.3164477 + 481267.88123421 * T);
+  const D  = mod360(297.8501921 + 445267.1114034 * T) * DEG;
+  const M  = mod360(357.5291092 + 35999.0502909 * T) * DEG;
+  const Mp = mod360(134.9633964 + 477198.8675055 * T) * DEG;
+  const F  = mod360(93.2720950 + 483202.0175233 * T) * DEG;
+  const lon = (Lp + 6.289 * Math.sin(Mp) + 1.274 * Math.sin(2 * D - Mp) + 0.658 * Math.sin(2 * D)
+             + 0.214 * Math.sin(2 * Mp) - 0.186 * Math.sin(M) - 0.114 * Math.sin(2 * F)) * DEG;
+  const lat = (5.128 * Math.sin(F) + 0.281 * Math.sin(Mp + F) + 0.278 * Math.sin(Mp - F)
+             + 0.173 * Math.sin(2 * D - F)) * DEG;
+  const eps = (23.439291 - 0.0130042 * T) * DEG;
+  const ra  = Math.atan2(Math.sin(lon) * Math.cos(eps) - Math.tan(lat) * Math.sin(eps), Math.cos(lon));
+  const dec = Math.asin(Math.sin(lat) * Math.cos(eps) + Math.cos(lat) * Math.sin(eps) * Math.sin(lon));
+  return { ra: mod24(ra * RAD / 15), dec: dec * RAD };
+}
+
+/**
+ * Moon equatorial position (of date): RA hours, Dec degrees.
+ * Uses astronomy-engine (topocentric) when loaded, else the analytic series above
+ * (used in Node unit tests).
+ */
+export function computeMoonPosition(jd, utcDate, lat = 0, lon = 0) {
+  const A = globalThis.Astronomy ?? globalThis.window?.Astronomy;
+  if (A && utcDate) {
+    try {
+      const eq = A.Equator('Moon', utcDate, new A.Observer(lat, lon, 0), true, true);
+      return { ra: eq.ra, dec: eq.dec, source: 'astronomy-engine' };
+    } catch { /* fall through */ }
+  }
+  return { ...moonPositionAnalytic(jd), source: 'analytic' };
+}
+
+/** Planet equatorial position + apparent magnitude via astronomy-engine. */
+export function computePlanetsAt(utcDate, lat = 0, lon = 0) {
+  const A = globalThis.Astronomy ?? globalThis.window?.Astronomy;
+  if (!A || !utcDate) return [];
+  const obs = new A.Observer(lat, lon, 0);
+  const out = [];
+  for (const name of ['Mercury', 'Venus', 'Mars', 'Jupiter', 'Saturn', 'Uranus', 'Neptune']) {
+    try {
+      const eq  = A.Equator(name, utcDate, obs, true, true);
+      const mag = A.Illumination(name, utcDate).mag;
+      out.push({ name, ra: eq.ra, dec: eq.dec, mag, bv: 0 });
+    } catch { /* skip body */ }
+  }
+  return out;
 }

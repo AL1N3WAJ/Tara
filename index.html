@@ -3,9 +3,9 @@
 <head>
   <meta charset="UTF-8"/>
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"/>
-  <meta name="description" content="Akash — Bangladesh Star Chart &amp; Constellation Chart in Bangla and English"/>
+  <meta name="description" content="তারা দেখো · Taradekho — Bangladesh Star Chart &amp; Constellation Chart in Bangla and English"/>
   <meta name="theme-color" content="#18222F"/>
-  <title>তারা — Bangladesh Star Chart</title>
+  <title>তারা দেখো — Bangladesh Star Chart</title>
 
   <!-- PWA manifest (relative for sub-path hosting) -->
   <link rel="manifest" href="./manifest.webmanifest"/>
@@ -62,9 +62,9 @@
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18M3 12h18M3 18h18" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
         </button>
         <h1 class="app-title">
-          <span lang="bn">তারা</span>
+          <span lang="bn">তারা দেখো</span>
           <span class="title-sep">·</span>
-          <span>Tara</span>
+          <span>Taradekho</span>
         </h1>
       </div>
 
@@ -152,6 +152,11 @@
               <input id="fov-slider" type="range" min="30" max="120" value="90" step="5"/>
               <output id="fov-output">90°</output>
             </label>
+          </div>
+
+          <div id="constellation-controls" class="hidden" aria-label="Constellation controls">
+            <label for="constellation-select" data-i18n="selectConstellation">Constellation</label>
+            <select id="constellation-select" aria-label="Select constellation"></select>
           </div>
         </div>
 
@@ -442,9 +447,9 @@
 
           <!-- Footer links -->
           <footer class="sidebar-footer">
-            <a href="https://github.com/YOUR_USER/akash" target="_blank" rel="noopener">GitHub</a>
+            <a href="https://github.com/al1n3waj/Taradekho" target="_blank" rel="noopener">GitHub</a>
             ·
-            <a href="https://github.com/YOUR_USER/akash/issues/new?template=bangla_name_suggestion.yml"
+            <a href="https://github.com/al1n3waj/Taradekho/issues/new?template=bangla_name_suggestion.yml"
                target="_blank" rel="noopener" data-i18n="improveBanglaNames">Improve Bangla names</a>
           </footer>
 

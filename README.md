@@ -1,6 +1,6 @@
-# আকাশ · Akash — Bangladesh Star Chart & Constellation Chart
+# তারা দেখো · Taradekho — Bangladesh Star Chart & Constellation Chart
 
-**Live Demo:** https://al1n3waj.github.io/Tara/
+**Live Demo:** https://al1n3waj.github.io/Taradekho/
 
 An accurate, 100% static, offline-capable web application that draws sky charts and constellation charts for any date, time, and location in **Bangladesh**, with **Bangla (বাংলা)** and **English** labels, a **Bortle-scale light-pollution filter**, and client-side **PNG / JPG / ZIP** export.
 
@@ -31,7 +31,7 @@ An accurate, 100% static, offline-capable web application that draws sky charts 
 
 ## Deploying to GitHub Pages (Step-by-Step)
 
-1. **Create a new repository** on GitHub (e.g., `akash`).
+1. **Create a new repository** on GitHub (e.g., `Taradekho`; live at https://al1n3waj.github.io/Taradekho/).
 2. **Push this project** to `main`:
    ```bash
    git init
@@ -49,7 +49,7 @@ An accurate, 100% static, offline-capable web application that draws sky charts 
    - Once green, open `https://<your-username>.github.io/<repo-name>/`.
 
 ### Optional: Custom Domain & `manifest.webmanifest`
-- **Custom Domain**: Add a `CNAME` file at the repository root containing your domain (e.g. `akash.example.com`) and configure DNS as per GitHub Pages documentation.
+- **Custom Domain**: Add a `CNAME` file at the repository root containing your domain (e.g. `taradekho.example.com`) and configure DNS as per GitHub Pages documentation.
 - **Repository Name**: All asset paths use relative URLs (`./`), and `manifest.webmanifest` uses `"start_url": "./"` and `"scope": "./"`, so it works automatically at any sub-path or custom domain root. If you want a custom app title or icon path, edit `manifest.webmanifest`.
 
 ---
@@ -63,8 +63,8 @@ An accurate, 100% static, offline-capable web application that draws sky charts 
 python -m http.server 8000
 # Open http://localhost:8000/
 
-# Or test sub-path hosting (simulating https://user.github.io/akash/):
-# Serve the parent folder and open http://localhost:8000/akash/
+# Or test sub-path hosting (simulating https://user.github.io/Taradekho/):
+# Serve the parent folder and open http://localhost:8000/Taradekho/
 ```
 
 ### Running Unit Tests & Validators

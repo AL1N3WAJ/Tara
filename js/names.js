@@ -5,7 +5,8 @@
  * Missing Bangla name → show English only (never error or placeholder)
  */
 
-const LS_KEY = 'akash_names_overrides';
+const LS_KEY = 'taradekho_names_overrides';
+const LS_KEY_OLD = 'akash_names_overrides';   // pre-rename key, read once for migration
 
 /** Loaded from data/names_bn.json */
 let _shipped = { constellations: {}, stars: {}, planets: {}, misc: {} };
@@ -30,7 +31,7 @@ export async function loadNames(base = './') {
 
 function _loadUserOverrides() {
   try {
-    const raw = localStorage.getItem(LS_KEY);
+    const raw = localStorage.getItem(LS_KEY) ?? localStorage.getItem(LS_KEY_OLD);
     if (raw) _user = JSON.parse(raw);
   } catch { /* ignore */ }
 }

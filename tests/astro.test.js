@@ -164,7 +164,7 @@ function run(name, fn) {
   }
 }
 
-console.log('\n=== Akash astro.js unit tests ===');
+console.log('\n=== Taradekho astro.js unit tests ===');
 run('Julian Date',           testJulianDate);
 run('GMST',                  testGMST);
 run('Sirius Dhaka 2026',     testSiriusDhaka20261127);
