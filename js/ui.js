@@ -203,6 +203,7 @@ export function showInfoCard(obj, state, computed) {
 
   card.innerHTML = `
     <button class="info-card-close" aria-label="Close">×</button>
+    <div class="object-category">${obj.category === 'stars' ? t('layerStars') : obj.category === 'planets' ? t('layerPlanets') : t('category')}</div>
     <h3>${labels[0]}</h3>
     ${labels[1] ? `<p class="info-card-en">${labels[1]}</p>` : ''}
     <dl>

@@ -301,6 +301,13 @@ function wireControls() {
   // UI language
   document.getElementById('ui-lang')?.addEventListener('change', e => {
     setUiLang(e.target.value);
+    const headerLang = document.getElementById('header-ui-lang');
+    if (headerLang) headerLang.value = e.target.value;
+  });
+  document.getElementById('header-ui-lang')?.addEventListener('change', e => {
+    setUiLang(e.target.value);
+    const sidebarLang = document.getElementById('ui-lang');
+    if (sidebarLang) sidebarLang.value = e.target.value;
   });
 
   // Bangla numerals
@@ -368,8 +375,23 @@ function wireControls() {
     applyState({ compareMode: !_state.compareMode }));
 
   // Sidebar toggle
-  document.getElementById('btn-sidebar')?.addEventListener('click', () => {
-    document.getElementById('sidebar')?.classList.toggle('open');
+  const sidebar = document.getElementById('sidebar');
+  const sidebarButton = document.getElementById('btn-sidebar');
+  const sidebarBackdrop = document.getElementById('sidebar-backdrop');
+  const setSidebarOpen = (open) => {
+    sidebar?.classList.toggle('open', open);
+    sidebarButton?.setAttribute('aria-expanded', String(open));
+  };
+  sidebarButton?.addEventListener('click', () => {
+    setSidebarOpen(!sidebar?.classList.contains('open'));
+  });
+  sidebarBackdrop?.addEventListener('click', () => setSidebarOpen(false));
+  document.getElementById('header-observation')?.addEventListener('click', () => {
+    setSidebarOpen(true);
+    document.getElementById('sec-datetime-h')?.scrollIntoView({ block: 'nearest' });
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') setSidebarOpen(false);
   });
 
   // Panel section toggles (accordion)
@@ -621,6 +643,19 @@ function _syncFormValues() {
   const s = _state;
   if (!s) return;
   const pad = n => String(n).padStart(2, '0');
+  const loc = _data.locations.find(l => l.id === s.loc);
+  const locLabel = s.loc === 'custom'
+    ? (loc?.name || 'Custom location')
+    : (loc?.nameBn && s.lang === 'bn' ? loc.nameBn : loc?.name || 'Bangladesh');
+  const timeLabel = `${pad(s.hour)}:${pad(s.minute)} BST`;
+  const headerLocation = document.getElementById('header-location');
+  const headerTime = document.getElementById('header-time');
+  const chartLocation = document.getElementById('chart-status-location');
+  const chartTime = document.getElementById('chart-status-time');
+  if (headerLocation) headerLocation.textContent = locLabel;
+  if (headerTime) headerTime.textContent = timeLabel;
+  if (chartLocation) chartLocation.textContent = locLabel;
+  if (chartTime) chartTime.textContent = timeLabel;
   _populateConstellationSelect();
 
   _setVal('location-select', s.loc);
