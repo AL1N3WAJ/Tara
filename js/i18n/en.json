@@ -113,7 +113,13 @@
   "lowOnHorizon": "Low on horizon",
   "partialBadge": "আংশিক / Partial",
   "nightVision": "Night Vision (Red)",
-  "whiteChart": "White Background (Print View)",
   "invertPrint": "Invert for Printing (White Background)",
-  "selectConstellation": "Constellation"
+  "selectConstellation": "Constellation",
+  "livePoint": "Point at sky",
+  "liveStop": "Stop pointing",
+  "livePointOn": "Point your phone at the sky. Move it in a figure-8 if the compass drifts.",
+  "livePointOff": "Live pointing off.",
+  "sensorUnsupported": "This device has no orientation sensor.",
+  "sensorDenied": "Motion sensor permission was denied.",
+  "sensorNoData": "No sensor data received. Use HTTPS and allow motion access."
 }

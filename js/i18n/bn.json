@@ -113,7 +113,13 @@
   "lowOnHorizon": "দিগন্তের কাছে",
   "partialBadge": "আংশিক / Partial",
   "nightVision": "নাইট ভিশন (লাল)",
-  "whiteChart": "সাদা পটভূমি (প্রিন্ট ভিউ)",
   "invertPrint": "ছাপানোর জন্য উল্টানো (সাদা পটভূমি)",
-  "selectConstellation": "নক্ষত্রপুঞ্জ"
+  "selectConstellation": "নক্ষত্রপুঞ্জ",
+  "livePoint": "আকাশে তাক করুন",
+  "liveStop": "তাক করা বন্ধ",
+  "livePointOn": "ফোনটি আকাশের দিকে ধরুন। কম্পাস ঠিক না হলে ফোনটি ৮-এর মতো ঘোরান।",
+  "livePointOff": "লাইভ পয়েন্টিং বন্ধ।",
+  "sensorUnsupported": "এই ডিভাইসে ওরিয়েন্টেশন সেন্সর নেই।",
+  "sensorDenied": "মোশন সেন্সরের অনুমতি দেওয়া হয়নি।",
+  "sensorNoData": "সেন্সরের ডেটা পাওয়া যায়নি। HTTPS ব্যবহার করুন ও অনুমতি দিন।"
 }
