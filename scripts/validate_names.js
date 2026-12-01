@@ -72,8 +72,10 @@ for (const section of EXPECTED_KEYS) {
     // bn field
     if ('bn' in entry) {
       const bn = entry.bn;
-      if (typeof bn !== 'string' || bn.trim() === '') {
-        fail(`"${englishKey}.bn" in "${section}" is empty or not a string`);
+      if (typeof bn !== 'string') {
+        fail(`"${englishKey}.bn" in "${section}" is not a string`);
+      } else if (bn.trim() === '') {
+        // Empty = not translated yet; the app falls back to the English name.
       } else if (!BENGALI_RE.test(bn)) {
         fail(`"${englishKey}.bn" = "${bn}" contains no Bengali characters`);
       }
@@ -106,7 +108,7 @@ function checkDuplicateKeys(jsonStr) {
   // Use regex approach for key collision
   const topLevelKeys = new Set();
   let inTopLevel = false;
-  const topRe = /"(\w+)"\s*:\s*\{/g;
+  const topRe = /^\s{0,2}"(\w+)"\s*:\s*\{\s*$/gm;   // top-level section keys only
   while ((m = topRe.exec(jsonStr)) !== null) {
     if (topLevelKeys.has(m[1])) fail(`Raw duplicate top-level key: "${m[1]}"`);
     topLevelKeys.add(m[1]);
