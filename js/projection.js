@@ -98,7 +98,9 @@ export function unprojectAllSky(px, py, cx, cy, R, proj = PROJECTIONS.EQUIDISTAN
  * @param {number} height     Canvas height in px
  * @returns {{ x, y, visible }}
  */
-export function projectDirectional(altDeg, azDeg, centreAzDeg, centreAltDeg, fovDeg, width, height) {
+export function projectDirectional(altDeg, azDeg, centreAzDeg, centreAltDeg, fovDeg, width, height, opts = {}) {
+  // opts.mirror === false → true "looking at the sky" orientation (East on the right).
+  // opts.rollDeg → rotate the view about the centre (phone tilted sideways).
   // Convert to Cartesian unit vector on the celestial sphere
   const toXYZ = (az, alt) => {
     const azR  = az  * Math.PI / 180;
@@ -134,8 +136,15 @@ export function projectDirectional(altDeg, azDeg, centreAzDeg, centreAltDeg, fov
   const xComp = (sx * rx + sy * ry + sz * rz) / dot;
   const yComp = (sx * ux + sy * uy + sz * uz) / dot;
 
-  const x = width  / 2 - xComp * scale;  // East left
-  const y = height / 2 - yComp * scale;  // Up
+  const sign = opts.mirror === false ? 1 : -1;      // default chart: East left
+  let x = width  / 2 + sign * xComp * scale;
+  let y = height / 2 - yComp * scale;                // Up
+  if (opts.rollDeg) {
+    const r = opts.rollDeg * Math.PI / 180, c = Math.cos(r), s = Math.sin(r);
+    const dx = x - width / 2, dyu = -(y - height / 2);
+    x = width / 2 + dx * c + dyu * s;
+    y = height / 2 - (-dx * s + dyu * c);
+  }
 
   const margin = Math.max(width, height);
   const visible = x > -margin && x < width + margin && y > -margin && y < height + margin;

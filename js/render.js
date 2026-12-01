@@ -65,6 +65,11 @@ function px(size, base) { return base * (size.w / 800); }   // scale relative to
 
 function project(alt, az, cx, cy, R, proj, mode, state, size) {
   if (mode === 'allsky') return projectAllSky(alt, az, cx, cy, R, proj);
+  if (mode === 'directional' && state.live) {
+    const L = state.live;
+    return projectDirectional(alt, az, L.az, L.alt, state.fov, size.w, size.h,
+                              { mirror: false, rollDeg: L.roll });
+  }
   if (mode === 'directional') {
     const centreAz = { N: 0, E: 90, S: 180, W: 270 }[state.dir] ?? 0;
     return projectDirectional(alt, az, centreAz, 0, state.fov, size.w, size.h);
@@ -185,9 +190,8 @@ export async function renderChart(ctx, state, size, data, opts = {}) {
     ctx.fillRect(0, 0, w, h);
   }
 
-  // ── Clip to circle for all-sky (unless showing below horizon)
-  const clipAllSky = isAllSky && !opts.showBelowHorizon;
-  if (clipAllSky) {
+  // ── Clip to circle for all-sky
+  if (isAllSky) {
     ctx.save();
     ctx.beginPath();
     ctx.arc(cx, cy, R, 0, Math.PI * 2);
@@ -266,7 +270,7 @@ export async function renderChart(ctx, state, size, data, opts = {}) {
                            jd, lat, lon, baseNelm, k, moonPen, px(size, 1));
   }
 
-  if (clipAllSky) {
+  if (isAllSky) {
     ctx.restore(); // end clip
   }
 
@@ -275,10 +279,12 @@ export async function renderChart(ctx, state, size, data, opts = {}) {
     drawHorizon(ctx, cx, cy, R, state, size, layers, px(size, 1));
   } else if (isConst) {
     drawConstellationNotice(ctx, data, state, size, jd, lat, lon);
-  } else if (layers.has('compass')) {
+  } else if (layers.has('compass') || state.live) {
     // Directional mode compass badge at top-center
     const dirObj = COMPASS.find(c => c.en === state.dir) || COMPASS[0];
-    const dirTxt = state.lang === 'en' ? dirObj.en
+    const dirTxt = state.live
+      ? liveLabel(state.live)
+      : state.lang === 'en' ? dirObj.en
                  : state.lang === 'bn' ? dirObj.bn
                  : `${dirObj.bn} · ${dirObj.en}`;
     const fs = px(size, 15);
@@ -821,6 +827,12 @@ function drawEquator(ctx, cx, cy, R, proj, mode, state, size, jd, lat, lon, lw) 
 }
 
 // ─── Horizon & Compass ───────────────────────────────────────────────────────
+
+function liveLabel(L) {
+  const pts = ['N','NE','E','SE','S','SW','W','NW'];
+  const name = pts[Math.round(((L.az % 360) + 360) % 360 / 45) % 8];
+  return `${name} ${Math.round(L.az)}°  ·  Alt ${Math.round(L.alt)}°`;
+}
 
 const COMPASS = [
   { az: 0,   en: 'N',   bn: 'উত্তর' },

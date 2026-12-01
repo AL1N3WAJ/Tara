@@ -16,7 +16,7 @@ export function getTheme() { return root.dataset.theme || 'dark'; }
 export function applyTheme(name) {
   root.dataset.theme = name;
   const meta = document.querySelector('meta[name="theme-color"]');
-  if (meta) meta.content = name === 'red' ? '#000000' : name === 'light' ? '#ffffff' : '#18222F';
+  if (meta) meta.content = name === 'red' ? '#000000' : '#18222F';
   try { localStorage.setItem('taradekho-theme', name); } catch { /* private mode */ }
   _cache = null;
 }
@@ -24,7 +24,7 @@ export function applyTheme(name) {
 export function initTheme() {
   let saved = null;
   try { saved = localStorage.getItem('taradekho-theme') ?? localStorage.getItem('akash-theme'); } catch { /* ignore */ }
-  applyTheme(saved === 'red' || saved === 'light' ? saved : 'dark');
+  applyTheme(saved === 'red' ? 'red' : 'dark');
 }
 
 function cssVar(cs, name, fallback) {
@@ -34,7 +34,7 @@ function cssVar(cs, name, fallback) {
 
 export function getPalette() {
   if (_cache) return _cache;
-  if (_print || getTheme() === 'light') {
+  if (_print) {
     _cache = {
       mono: true, print: true,
       bg: '#ffffff', skyOuter: '#ffffff', star: '#000000', line: '#000000',

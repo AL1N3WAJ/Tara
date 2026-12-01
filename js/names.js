@@ -42,6 +42,9 @@ function _saveUserOverrides() {
   } catch { /* quota exceeded — ignore */ }
 }
 
+/** Normalise key whitespace (chart data uses thin spaces in multi-word names). */
+const nk = s => String(s).replace(/\s+/g, ' ');
+
 // ─── Lookup helpers ───────────────────────────────────────────────────────────
 
 /**
@@ -51,6 +54,7 @@ function _saveUserOverrides() {
  * @returns {string|null}  Bangla string or null if not found
  */
 export function getBn(category, englishKey) {
+  englishKey = nk(englishKey);
   const userEntry     = (_user[category]    || {})[englishKey];
   const shippedEntry  = (_shipped[category] || {})[englishKey];
 
@@ -89,6 +93,7 @@ export function getLabelMain(lang, englishName, category) {
  * Set a user override for a Bangla name.
  */
 export function setUserBn(category, englishKey, bn, verified = false) {
+  englishKey = nk(englishKey);
   if (!_user[category]) _user[category] = {};
   _user[category][englishKey] = { bn, verified };
   _saveUserOverrides();
@@ -98,6 +103,7 @@ export function setUserBn(category, englishKey, bn, verified = false) {
  * Remove a user override (revert to shipped).
  */
 export function clearUserBn(category, englishKey) {
+  englishKey = nk(englishKey);
   if (_user[category]) delete _user[category][englishKey];
   _saveUserOverrides();
 }

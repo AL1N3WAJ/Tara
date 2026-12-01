@@ -9,40 +9,48 @@ import { renderChart, computeLayout, projectPoint } from './render.js';
 import { initTheme, applyTheme, getTheme } from './theme.js';
 import { parseHash, pushHash, getBase, parseDate, todayUTC, DEFAULT_LAYERS } from './urlstate.js';
 import { loadNames } from './names.js';
-import {
-  loadI18n, setUiLang, t, updateInfoPanel, updateVisibleTonightPanel,
-  showInfoCard, openNamesEditor, setupSearch, setupLayerToggles,
-  setupExportPanel, populateBortleSelect, setLocations, showToast
-} from './ui.js';
-import {
-  bstToUtc, dateToJD, jdToGMST, gmstToLST, raDecToAltAz,
-  sunPosition, moonPhase, riseTransitSet, precess, toBanglaDate, toBanglaNum,
-  computeMoonPosition, computePlanetsAt
-} from './astro.js';
+import { loadI18n, setUiLang, t, updateInfoPanel, updateVisibleTonightPanel,
+         showInfoCard, openNamesEditor, setupSearch, setupLayerToggles,
+         setupExportPanel, populateBortleSelect, setLocations, showToast } from './ui.js';
+import { bstToUtc, dateToJD, jdToGMST, gmstToLST, raDecToAltAz,
+         sunPosition, moonPhase, riseTransitSet, precess, toBanglaDate, toBanglaNum,
+         computeMoonPosition, computePlanetsAt } from './astro.js';
 import { nelm as bortleNelm, constellationStatus, effectiveLimit, isVisible, moonPenalty as calcMoonPenalty } from './visibility.js';
 import { getLabel } from './names.js';
 import { projectAllSky, unprojectAllSky } from './projection.js';
+import { sensorsSupported, requestSensorPermission, startSensors, stopSensors } from './sensors.js';
 
 // ─── Constants ────────────────────────────────────────────────────────────────
 const BASE = getBase();
 let _faintLoaded = false;
-let _liveTimer = null;
-let _state = null;
-let _data = { stars: [], faintStars: [], constellations: [], milkyway: null, messier: [], locations: [], boundaries: [] };
-let _planets = [];
+let _liveTimer   = null;
+let _state       = null;
+let _data        = { stars: [], faintStars: [], constellations: [], milkyway: null, messier: [], locations: [], boundaries: [] };
+let _planets     = [];
 let _highlighted = null;
 
+// ─── Live "point at sky" mode ────────────────────────────────────────────────
+let _live = { on: false, az: 0, alt: 30, roll: 0, prevFov: null };
+
+/** State used for drawing/hit-testing: live pointing overrides the chart mode. */
+function _eff() {
+  if (!_state || !_live.on) return _state;
+  return { ..._state, mode: 'directional', live: { az: _live.az, alt: _live.alt, roll: _live.roll } };
+}
+
 // ─── Canvas setup ─────────────────────────────────────────────────────────────
-const canvas = document.getElementById('star-canvas');
-const ctx = canvas.getContext('2d');
+const canvas  = document.getElementById('star-canvas');
+const ctx     = canvas.getContext('2d');
 
 function resizeCanvas() {
   const rect = canvas.parentElement.getBoundingClientRect();
-  const dim = Math.min(rect.width, rect.height, window.innerWidth, window.innerHeight);
-  canvas.width = Math.round(dim * window.devicePixelRatio);
-  canvas.height = Math.round(dim * window.devicePixelRatio);
-  canvas.style.width = dim + 'px';
-  canvas.style.height = dim + 'px';
+  const dim  = Math.min(rect.width, rect.height, window.innerWidth, window.innerHeight);
+  const w = _live.on ? Math.min(rect.width, window.innerWidth)   : dim;   // live view fills the area
+  const h = _live.on ? Math.min(rect.height, window.innerHeight) : dim;
+  canvas.width  = Math.round(w * window.devicePixelRatio);
+  canvas.height = Math.round(h * window.devicePixelRatio);
+  canvas.style.width  = w + 'px';
+  canvas.style.height = h + 'px';
   scheduleRender();
 }
 
@@ -54,12 +62,13 @@ function scheduleRender() {
   requestAnimationFrame(async () => {
     _renderPending = false;
     if (!_state) return;
-    canvas.dataset.mode = _state.mode;   // lets CSS square the corners outside all-sky mode
+    const es = _eff();
+    canvas.dataset.mode = es.mode;   // lets CSS square the corners outside all-sky mode
     const size = { w: canvas.width, h: canvas.height };
     // Compute planets from astronomy-engine if available
     _planets = computePlanets(_state);
     const dataWithPlanets = { ..._data, planets: _planets };
-    await renderChart(ctx, _state, size, dataWithPlanets, {
+    await renderChart(ctx, es, size, dataWithPlanets, {
       highlighted: _highlighted,
       zoom: _zoom,
       panX: _panX,
@@ -73,26 +82,26 @@ function scheduleRender() {
 function _updateComputedInfo() {
   if (!_state) return;
   const { year, month, day } = parseDate(_state.date);
-  const utcDate = bstToUtc(year, month, day, _state.hour, _state.minute, 0);
-  const jd = dateToJD(utcDate);
-  const lat = _state.lat;
-  const lon = _state.lon;
+  const utcDate  = bstToUtc(year, month, day, _state.hour, _state.minute, 0);
+  const jd       = dateToJD(utcDate);
+  const lat      = _state.lat;
+  const lon      = _state.lon;
 
-  const sunPos = sunPosition(jd);
+  const sunPos   = sunPosition(jd);
   const sunAltAz = raDecToAltAz(sunPos.ra, sunPos.dec, jd, lat, lon);
-  const moon = moonPhase(jd);
-  const moonEq = computeMoonPosition(jd, utcDate, lat, lon);
-  const moonRa = moonEq.ra;
-  const moonDec = moonEq.dec;
+  const moon     = moonPhase(jd);
+  const moonEq   = computeMoonPosition(jd, utcDate, lat, lon);
+  const moonRa   = moonEq.ra;
+  const moonDec  = moonEq.dec;
   const moonAltAz = raDecToAltAz(moonRa, moonDec, jd, lat, lon);
   const baseNelm = _baseNelm();
-  const k = _state.k ?? 0.3;
-  const moonPen = _state.moonPenaltyEnabled
+  const k        = _state.k ?? 0.3;
+  const moonPen  = _state.moonPenaltyEnabled
     ? calcMoonPenalty(moon.fraction, moonAltAz.alt, 0, 45, moonAltAz.az, true) : 0;
 
   const polarisAltAz = raDecToAltAz(2.5303, 89.264, jd, lat, lon); // Polaris RA/Dec approx.
 
-  const sunRTS = riseTransitSet(sunPos.ra, sunPos.dec, jd, lat, lon);
+  const sunRTS  = riseTransitSet(sunPos.ra,  sunPos.dec,  jd, lat, lon);
   const moonRTS = riseTransitSet(moonRa, moonDec, jd, lat, lon);
 
   updateInfoPanel(_state, {
@@ -164,19 +173,19 @@ async function maybeLoadFaintStars(state) {
 // ─── Data loading ─────────────────────────────────────────────────────────────
 async function loadData() {
   const files = ['stars_bright.json', 'constellations.json', 'milkyway.json',
-    'messier.json', 'names_bn.json', 'locations.json', 'boundaries.json'];
+                 'messier.json', 'names_bn.json', 'locations.json', 'boundaries.json'];
 
   const urls = files.map(f => new URL(`data/${f}`, BASE).href);
 
   const [stars, constellations, milkyway, messier, _names, locations, boundaries] =
     await Promise.all(urls.map(u => fetch(u).then(r => r.json()).catch(() => null)));
 
-  _data.stars = stars || [];
-  _data.constellations = constellations || [];
-  _data.milkyway = milkyway;
-  _data.messier = messier || [];
-  _data.locations = locations || [];
-  _data.boundaries = boundaries || [];
+  _data.stars          = stars           || [];
+  _data.constellations = constellations  || [];
+  _data.milkyway       = milkyway;
+  _data.messier        = messier         || [];
+  _data.locations      = locations       || [];
+  _data.boundaries     = boundaries      || [];
 
   setLocations(_data.locations);
 }
@@ -226,22 +235,27 @@ function wireControls() {
   });
 
   // Now button (live updates)
-  document.getElementById('btn-now')?.addEventListener('click', () => {
+  document.getElementById('btn-now')?.addEventListener('click', () => startClock(true));
+  window.__startClock = startClock;
+  function startClock(toast) {
     clearInterval(_liveTimer);
     const tick = () => {
       const now = new Date();
       // Convert UTC to BST (UTC+6)
       const bst = new Date(now.getTime() + 6 * 3600000);
-      const h = bst.getUTCHours();
-      const m = bst.getUTCMinutes();
-      const d = `${bst.getUTCFullYear()}-${String(bst.getUTCMonth() + 1).padStart(2, '0')}-${String(bst.getUTCDate()).padStart(2, '0')}`;
+      const h   = bst.getUTCHours();
+      const m   = bst.getUTCMinutes();
+      const d   = `${bst.getUTCFullYear()}-${String(bst.getUTCMonth()+1).padStart(2,'0')}-${String(bst.getUTCDate()).padStart(2,'0')}`;
       applyState({ date: d, hour: h, minute: m });
       _syncFormValues();
     };
     tick();
     _liveTimer = setInterval(tick, 30000);
-    showToast(t('liveMode'));
-  });
+    if (toast) showToast(t('liveMode'));
+  }
+
+  // Point-at-sky button
+  document.getElementById('btn-live')?.addEventListener('click', () => _live.on ? stopLive() : startLive());
 
   // Time slider
   const slider = document.getElementById('time-slider');
@@ -299,7 +313,7 @@ function wireControls() {
 
   // Chart mode
   document.querySelectorAll('[name="chart-mode"]').forEach(r =>
-    r.addEventListener('change', () => applyState({ mode: r.value })));
+    r.addEventListener('change', () => { if (_live.on) stopLive(true); applyState({ mode: r.value }); }));
 
   // Projection
   document.querySelectorAll('[name="projection"]').forEach(r =>
@@ -324,31 +338,21 @@ function wireControls() {
   // Names editor
   document.getElementById('btn-names-editor')?.addEventListener('click', () => openNamesEditor(_state));
 
-  // Theme toggles (Night Vision red / White print view)
+  // Share link
   const nightBtn = document.getElementById('btn-night');
-  const lightBtn = document.getElementById('btn-light');
-  const syncThemeButtons = () => {
-    const tName = getTheme();
-    nightBtn?.setAttribute('aria-pressed', String(tName === 'red'));
-    lightBtn?.setAttribute('aria-pressed', String(tName === 'light'));
-  };
   initTheme();
-  syncThemeButtons();
+  nightBtn?.setAttribute('aria-pressed', String(getTheme() === 'red'));
   nightBtn?.addEventListener('click', () => {
-    applyTheme(getTheme() === 'red' ? 'dark' : 'red');
-    syncThemeButtons();
-    scheduleRender();
-  });
-  lightBtn?.addEventListener('click', () => {
-    applyTheme(getTheme() === 'light' ? 'dark' : 'light');
-    syncThemeButtons();
+    const on = getTheme() !== 'red';
+    applyTheme(on ? 'red' : 'dark');
+    nightBtn.setAttribute('aria-pressed', String(on));
     scheduleRender();
   });
 
   document.getElementById('btn-share')?.addEventListener('click', () => {
     navigator.clipboard?.writeText(window.location.href)
       .then(() => showToast(t('linkCopied')))
-      .catch(() => { });
+      .catch(() => {});
   });
 
   // Compare mode
@@ -368,6 +372,45 @@ function wireControls() {
       btn.setAttribute('aria-expanded', !target?.classList.contains('collapsed'));
     });
   });
+}
+
+// ─── Live pointing start/stop ────────────────────────────────────────────────
+async function startLive() {
+  if (!sensorsSupported()) { showToast(t('sensorUnsupported')); return; }
+  if (!(await requestSensorPermission())) { showToast(t('sensorDenied')); return; }
+  _live.on = true; _live.prevFov = _state.fov;
+  _zoom = 1; _panX = 0; _panY = 0;
+  const zl = document.getElementById('zoom-level'); if (zl) zl.textContent = '100%';
+  if (_state.fov > 80 || _state.fov < 30) _state = { ..._state, fov: 60 };   // comfortable default
+  window.__startClock?.(false);                      // real-time sky
+  document.body.classList.add('live-on');
+  _syncLiveButton(); _syncFormValues();
+  let got = false;
+  startSensors(a => { got = true; _live.az = a.az; _live.alt = a.alt; _live.roll = a.roll; scheduleRender(); });
+  setTimeout(() => { if (_live.on && !got) { showToast(t('sensorNoData')); stopLive(true); } }, 3000);
+  if (navigator.geolocation && _state.loc !== 'custom') {                    // use real position if allowed
+    navigator.geolocation.getCurrentPosition(
+      pos => { if (_live.on) applyState({ lat: pos.coords.latitude, lon: pos.coords.longitude, loc: 'custom' }); },
+      () => {}, { timeout: 5000, maximumAge: 600000 });
+  }
+  setTimeout(resizeCanvas, 0);
+  if (got || true) showToast(t('livePointOn'), 4000);
+}
+
+function stopLive(silent) {
+  stopSensors();
+  _live.on = false;
+  document.body.classList.remove('live-on');
+  _syncLiveButton(); _syncConditionalUI();
+  setTimeout(resizeCanvas, 0);
+  if (!silent) showToast(t('livePointOff'));
+}
+
+function _syncLiveButton() {
+  const b = document.getElementById('btn-live');
+  b?.setAttribute('aria-pressed', String(_live.on));
+  const l = document.getElementById('btn-live-label');
+  if (l) { l.dataset.i18n = _live.on ? 'liveStop' : 'livePoint'; l.textContent = t(l.dataset.i18n); }
 }
 
 // ─── Zoom / Pan (canvas interaction) ─────────────────────────────────────────
@@ -410,7 +453,7 @@ function wireCanvasInteraction() {
     const scaleX = canvas.width / rect.width;
     const scaleY = canvas.height / rect.height;
     const x = (e.clientX - rect.left) * scaleX;
-    const y = (e.clientY - rect.top) * scaleY;
+    const y = (e.clientY - rect.top)  * scaleY;
     _handleCanvasTap(x, y);
   });
 
@@ -461,12 +504,13 @@ function _handleCanvasTap(rawX, rawY) {
 
   const { year, month, day } = parseDate(_state.date);
   const utcDate = bstToUtc(year, month, day, _state.hour, _state.minute, 0);
-  const jd = dateToJD(utcDate);
+  const jd  = dateToJD(utcDate);
   const { lat, lon } = _state;
   const baseNelm = _baseNelm();
   const k = _state.k ?? 0.3;
   const data = { ..._data, planets: _planets };
-  const layout = computeLayout(_state, size, data, jd, lat, lon);
+  const es = _eff();
+  const layout = computeLayout(es, size, data, jd, lat, lon);
 
   const moonPhaseData = moonPhase(jd);
   const moonEq = computeMoonPosition(jd, utcDate, lat, lon);
@@ -483,7 +527,7 @@ function _handleCanvasTap(rawX, rawY) {
     const aa = raDecToAltAz(ep.ra, ep.dec, jd, lat, lon);
     if (aa.alt < minAlt) return;
     if (visibleCheck && !isVisible(mag, aa.alt, baseNelm, k, moonPen)) return;
-    const p = projectPoint(aa.alt, aa.az, layout, _state, size);
+    const p = projectPoint(aa.alt, aa.az, layout, es, size);
     if (!p.visible) return;
     const score = Math.hypot(p.x - x, p.y - y) - bonus;
     if (score < bestScore) { bestScore = score; best = { ...info, mag, alt: aa.alt, az: aa.az }; }
@@ -500,13 +544,13 @@ function _handleCanvasTap(rawX, rawY) {
     // Planet positions are already of-date: compute alt/az directly
     const aa = raDecToAltAz(pl.ra, pl.dec, jd, lat, lon);
     if (aa.alt < minAlt || pl.mag > effectiveLimit(baseNelm, aa.alt, k, moonPen)) continue;
-    const p = projectPoint(aa.alt, aa.az, layout, _state, size);
+    const p = projectPoint(aa.alt, aa.az, layout, es, size);
     if (!p.visible) continue;
     const score = Math.hypot(p.x - x, p.y - y) - 6;
     if (score < bestScore) { bestScore = score; best = { name: pl.name, category: 'planets', mag: pl.mag, alt: aa.alt, az: aa.az }; }
   }
   if (moonAA.alt >= minAlt) {
-    const p = projectPoint(moonAA.alt, moonAA.az, layout, _state, size);
+    const p = projectPoint(moonAA.alt, moonAA.az, layout, es, size);
     const score = Math.hypot(p.x - x, p.y - y) - 8;
     if (p.visible && score < bestScore) {
       bestScore = score;
@@ -547,7 +591,8 @@ function _syncConditionalUI() {
   if (!s) return;
   const toggle = (id, show) => document.getElementById(id)?.classList.toggle('hidden', !show);
   toggle('custom-nelm', s.bortle === 'custom');
-  toggle('directional-controls', s.mode === 'directional');
+  toggle('directional-controls', s.mode === 'directional' || _live.on);
+  document.querySelector('#directional-controls .btn-group')?.classList.toggle('hidden', _live.on);
   toggle('constellation-controls', s.mode === 'constellation');
   toggle('custom-latlon', s.loc === 'custom');
 }
