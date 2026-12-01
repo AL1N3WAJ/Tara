@@ -37,6 +37,15 @@
 }
 
 [data-theme="light"] {
+  --sky:          #ffffff;
+  --sky-outer:    #ffffff;
+  --panel:        #ffffff;
+  --star:         #000000;
+  --line:         #000000;
+  --grid:         rgba(0,0,0,0.28);
+  --accent-ink:   #ffffff;
+  --moon:         #000000;
+  --glow:         none;
   --bg:           #f0f4ff;
   --bg2:          #e0e8ff;
   --bg3:          #d0dbf8;
@@ -701,18 +710,23 @@ input[type="checkbox"] { accent-color: var(--accent); cursor: pointer; }
 
 /* ─── Mobile: sidebar as bottom sheet ───────────────────────────────────────── */
 @media (max-width: 700px) {
-  /* Two-row top bar: [menu + title | night share now] over [search] — nothing is dropped */
+  /* Two-row top bar. Row 1: menu + title + Now.  Row 2: search + theme / night / share.
+     Nothing is dropped; every button stays visible and thumb-sized. */
   #topbar {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
-    grid-template-areas: "left right" "centre centre";
-    gap: 4px 6px;
+    grid-template-columns: minmax(0, 1fr) 40px 40px 60px;
+    grid-template-areas: "left left left now" "centre theme night share";
+    gap: 4px 4px;
     padding: 6px 10px;
     align-items: center;
   }
   .topbar-left   { grid-area: left;   min-width: 0; gap: 4px; }
-  .topbar-right  { grid-area: right;  gap: 2px; }
+  .topbar-right  { display: contents; }
   .topbar-centre { grid-area: centre; }
+  #btn-now   { grid-area: now;   justify-self: end; width: 60px; justify-content: center; }
+  #btn-theme { grid-area: theme; }
+  #btn-night { grid-area: night; }
+  #btn-share { grid-area: share; justify-self: end; }
   .app-title { font-size: 0.95rem; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
   .title-sep { padding: 0 2px; }
   .search-wrap, #search-input { width: 100%; max-width: none; }
@@ -792,3 +806,11 @@ body.live-on #canvas-wrap { align-items: stretch; }
 @media (max-width: 700px) {
   body.live-on #chart-area { padding: 0; }
 }
+
+/* ─── Theme button icons & light-mode touch-ups ──────────────────────────────── */
+#btn-theme .ico-moon { display: none; }
+#btn-theme[data-state="light"] .ico-sun  { display: none; }
+#btn-theme[data-state="light"] .ico-moon { display: block; }
+#btn-theme[aria-pressed="true"], #btn-night[aria-pressed="true"] { background: var(--accent); color: var(--accent-ink); }
+[data-theme="light"] .zoom-controls { background: rgba(255,255,255,0.92); }
+[data-theme="light"] #star-canvas { border: 1px solid var(--border); }
