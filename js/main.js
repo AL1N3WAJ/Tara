@@ -6,7 +6,7 @@
  */
 
 import { renderChart, computeLayout, projectPoint } from './render.js';
-import { initTheme, applyTheme, getTheme } from './theme.js';
+import { initTheme, applyTheme, getTheme, getBaseTheme } from './theme.js';
 import { parseHash, pushHash, getBase, parseDate, todayUTC, DEFAULT_LAYERS } from './urlstate.js';
 import { loadNames } from './names.js';
 import { loadI18n, setUiLang, t, updateInfoPanel, updateVisibleTonightPanel,
@@ -344,10 +344,18 @@ function wireControls() {
   nightBtn?.setAttribute('aria-pressed', String(getTheme() === 'red'));
   nightBtn?.addEventListener('click', () => {
     const on = getTheme() !== 'red';
-    applyTheme(on ? 'red' : 'dark');
-    nightBtn.setAttribute('aria-pressed', String(on));
+    applyTheme(on ? 'red' : getBaseTheme());
+    _syncThemeButtons();
     scheduleRender();
   });
+
+  // Dark ⇄ Light (light = black-on-white chart, same look as "Invert for printing")
+  document.getElementById('btn-theme')?.addEventListener('click', () => {
+    applyTheme(getBaseTheme() === 'dark' ? 'light' : 'dark');   // also leaves Night Vision
+    _syncThemeButtons();
+    scheduleRender();
+  });
+  _syncThemeButtons();
 
   document.getElementById('btn-share')?.addEventListener('click', () => {
     navigator.clipboard?.writeText(window.location.href)
@@ -411,6 +419,18 @@ function _syncLiveButton() {
   b?.setAttribute('aria-pressed', String(_live.on));
   const l = document.getElementById('btn-live-label');
   if (l) { l.dataset.i18n = _live.on ? 'liveStop' : 'livePoint'; l.textContent = t(l.dataset.i18n); }
+}
+
+function _syncThemeButtons() {
+  const night = getTheme() === 'red', light = getBaseTheme() === 'light';
+  document.getElementById('btn-night')?.setAttribute('aria-pressed', String(night));
+  const b = document.getElementById('btn-theme');
+  if (b) {
+    b.setAttribute('aria-pressed', String(light && !night));
+    b.dataset.state = night ? 'night' : (light ? 'light' : 'dark');
+    const label = t(light ? 'themeToDark' : 'themeToLight');
+    b.setAttribute('aria-label', label); b.title = label;
+  }
 }
 
 // ─── Zoom / Pan (canvas interaction) ─────────────────────────────────────────

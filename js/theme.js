@@ -13,18 +13,31 @@ export function invalidatePalette() { _cache = null; }
 
 export function getTheme() { return root.dataset.theme || 'dark'; }
 
+let _base = 'dark';   // the non-night theme to return to: 'dark' | 'light'
+export function getBaseTheme() { return _base; }
+
 export function applyTheme(name) {
+  if (name !== 'red' && name !== 'light') name = 'dark';
+  if (name !== 'red') _base = name;
   root.dataset.theme = name;
   const meta = document.querySelector('meta[name="theme-color"]');
-  if (meta) meta.content = name === 'red' ? '#000000' : '#18222F';
-  try { localStorage.setItem('taradekho-theme', name); } catch { /* private mode */ }
+  if (meta) meta.content = name === 'red' ? '#000000' : name === 'light' ? '#e0e8ff' : '#18222F';
+  try {
+    localStorage.setItem('taradekho-theme', name);
+    localStorage.setItem('taradekho-base', _base);
+  } catch { /* private mode */ }
   _cache = null;
 }
 
 export function initTheme() {
-  let saved = null;
-  try { saved = localStorage.getItem('taradekho-theme') ?? localStorage.getItem('akash-theme'); } catch { /* ignore */ }
-  applyTheme(saved === 'red' ? 'red' : 'dark');
+  let saved = null, base = null;
+  try {
+    saved = localStorage.getItem('taradekho-theme') ?? localStorage.getItem('akash-theme');
+    base  = localStorage.getItem('taradekho-base');
+  } catch { /* ignore */ }
+  _base = base === 'light' ? 'light' : 'dark';
+  applyTheme(saved === 'red' || saved === 'light' ? saved : 'dark');
+  if (saved === 'red') _base = base === 'light' ? 'light' : 'dark';
 }
 
 function cssVar(cs, name, fallback) {
@@ -34,7 +47,7 @@ function cssVar(cs, name, fallback) {
 
 export function getPalette() {
   if (_cache) return _cache;
-  if (_print) {
+  if (_print || getTheme() === 'light') {
     _cache = {
       mono: true, print: true,
       bg: '#ffffff', skyOuter: '#ffffff', star: '#000000', line: '#000000',
