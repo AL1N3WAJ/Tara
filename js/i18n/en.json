@@ -121,5 +121,7 @@
   "livePointOff": "Live pointing off.",
   "sensorUnsupported": "This device has no orientation sensor.",
   "sensorDenied": "Motion sensor permission was denied.",
-  "sensorNoData": "No sensor data received. Use HTTPS and allow motion access."
+  "sensorNoData": "No sensor data received. Use HTTPS and allow motion access.",
+  "themeToLight": "Switch to light mode",
+  "themeToDark": "Switch to dark mode"
 }
