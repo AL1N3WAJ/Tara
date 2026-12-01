@@ -37,15 +37,6 @@
 }
 
 [data-theme="light"] {
-  color-scheme:   light;
-  --glow:         none;
-  --sky:          #ffffff;
-  --sky-outer:    #ffffff;
-  --panel:        #ffffff;
-  --star:         #000000;
-  --line:         #000000;
-  --grid:         rgba(0,0,0,0.28);
-  --accent-ink:   #ffffff;
   --bg:           #f0f4ff;
   --bg2:          #e0e8ff;
   --bg3:          #d0dbf8;
@@ -55,7 +46,6 @@
   --text-muted:   #5a6a90;
   --accent:       #2060c0;
   --accent2:      #1040a0;
-  --moon:         #000000;
 }
 
 [data-theme="red"] {
@@ -130,8 +120,9 @@ body {
   display: flex;
   align-items: center;
   gap: 8px;
-  height: var(--topbar-h);
+  min-height: var(--topbar-h);
   padding: 0 12px;
+  padding-top: env(safe-area-inset-top, 0);
   background: var(--bg2);
   border-bottom: 1px solid var(--border);
   flex-shrink: 0;
@@ -223,7 +214,7 @@ body {
 
 #star-canvas {
   display: block;
-  border-radius: var(--radius-lg);
+  border-radius: 50%;
   cursor: crosshair;
   touch-action: none;
   box-shadow: var(--glow);
@@ -710,6 +701,31 @@ input[type="checkbox"] { accent-color: var(--accent); cursor: pointer; }
 
 /* ─── Mobile: sidebar as bottom sheet ───────────────────────────────────────── */
 @media (max-width: 700px) {
+  /* Two-row top bar: [menu + title | night share now] over [search] — nothing is dropped */
+  #topbar {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas: "left right" "centre centre";
+    gap: 4px 6px;
+    padding: 6px 10px;
+    align-items: center;
+  }
+  .topbar-left   { grid-area: left;   min-width: 0; gap: 4px; }
+  .topbar-right  { grid-area: right;  gap: 2px; }
+  .topbar-centre { grid-area: centre; }
+  .app-title { font-size: 0.95rem; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+  .title-sep { padding: 0 2px; }
+  .search-wrap, #search-input { width: 100%; max-width: none; }
+  #search-input { height: 38px; font-size: 16px; }   /* 16px stops iOS zoom-on-focus */
+  .icon-btn { width: 40px; height: 40px; }
+  #btn-now { min-height: 36px; padding: 4px 12px; font-weight: 700; }
+  #chart-toolbar { gap: 6px; }
+  .btn-toggle span { padding: 9px 12px; }
+  .btn-live { min-height: 40px; }
+  .zoom-btn { width: 38px; height: 38px; }
+  #time-nav { max-width: none; padding: 0 4px; }
+  #time-slider { height: 28px; }
+  #chart-area { padding-bottom: calc(4px + env(safe-area-inset-bottom, 0)); }
   #sidebar {
     position: fixed;
     bottom: 0; left: 0; right: 0;
@@ -727,7 +743,7 @@ input[type="checkbox"] { accent-color: var(--accent); cursor: pointer; }
   #chart-area { padding: 4px; }
   #info-card {
     right: 8px;
-    top: 50px;
+    top: 8px;
     width: calc(100vw - 16px);
     max-width: 300px;
   }
@@ -742,10 +758,8 @@ input[type="checkbox"] { accent-color: var(--accent); cursor: pointer; }
 
 
 /* ─── Night Vision toggle ───────────────────────────────────────────────── */
-#btn-night[aria-pressed="true"],
-#btn-light[aria-pressed="true"] { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
-#btn-night svg,
-#btn-light svg { fill: none; stroke: currentColor; stroke-width: 2; }
+#btn-night[aria-pressed="true"] { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+#btn-night svg { fill: none; stroke: currentColor; stroke-width: 2; }
 
 /* ─── Themed range sliders (no white tracks in Night Vision) ────────────── */
 input[type="range"] { -webkit-appearance: none; appearance: none; background: transparent; height: 22px; }
@@ -769,3 +783,12 @@ input:focus-visible, select:focus-visible, button:focus-visible { outline: 2px s
 [data-theme="red"] input::-webkit-calendar-picker-indicator { filter: invert(16%) sepia(100%) saturate(7000%) hue-rotate(-10deg) brightness(1.1); }
 
 #star-canvas[data-mode="constellation"], #star-canvas[data-mode="directional"] { border-radius: 10px; }
+
+/* ─── Live pointing ──────────────────────────────────────────────────────────── */
+.btn-live svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; }
+.btn-live[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+body.live-on #star-canvas { border-radius: 0; touch-action: none; }
+body.live-on #canvas-wrap { align-items: stretch; }
+@media (max-width: 700px) {
+  body.live-on #chart-area { padding: 0; }
+}
