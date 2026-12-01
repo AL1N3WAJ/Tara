@@ -31,6 +31,7 @@ const PRECACHE = [
   './js/ui.js',
   './js/export.js',
   './js/theme.js',
+  './js/sensors.js',
   './js/i18n/en.json',
   './js/i18n/bn.json',
   './data/stars_bright.json',
