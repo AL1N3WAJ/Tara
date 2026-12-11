@@ -67,7 +67,8 @@ function scheduleRender() {
     const size = { w: canvas.width, h: canvas.height };
     // Compute planets from astronomy-engine if available
     _planets = computePlanets(_state);
-    const dataWithPlanets = { ..._data, planets: _planets };
+    _data.planets = _planets;
+    const dataWithPlanets = _data;
     await renderChart(ctx, es, size, dataWithPlanets, {
       highlighted: _highlighted,
       zoom: _zoom,
@@ -122,10 +123,13 @@ function _updateComputedInfo() {
   });
 
   // Update Bangla date if enabled
-  if (_state.bnCal) {
-    const bd = toBanglaDate(year, month, day);
-    const el = document.getElementById('bn-date-display');
-    if (el) el.textContent = `${bd.monthName} ${_state.bnNums ? toBanglaNum(bd.day) : bd.day}, ${_state.bnNums ? toBanglaNum(bd.year) : bd.year}`;
+  const bnDateEl = document.getElementById('bn-date-display');
+  if (bnDateEl) {
+    bnDateEl.classList.toggle('hidden', !_state.bnCal);
+    if (_state.bnCal) {
+      const bd = toBanglaDate(year, month, day);
+      bnDateEl.textContent = `${bd.monthName} ${_state.bnNums ? toBanglaNum(bd.day) : bd.day}, ${_state.bnNums ? toBanglaNum(bd.year) : bd.year}`;
+    }
   }
 
   // Visible Tonight panel (memoised: only recompute when inputs change)
@@ -190,11 +194,28 @@ async function loadData() {
   setLocations(_data.locations);
 }
 
+function _syncStatusReadout() {
+  const s = _state;
+  if (!s) return;
+  const pad = n => String(n).padStart(2, '0');
+  const loc = _data.locations.find(l => l.id === s.loc);
+  const locLabel = s.loc === 'custom'
+    ? (loc?.name || t('locationCustom'))
+    : (loc?.nameBn && (s.lang === 'bn' || document.documentElement.lang === 'bn') ? loc.nameBn : loc?.name || 'Bangladesh');
+  const rawTime = `${pad(s.hour)}:${pad(s.minute)}`;
+  const timeLabel = `${s.bnNums ? toBanglaNum(rawTime) : rawTime} BST`;
+  const chartLocation = document.getElementById('chart-status-location');
+  const td = document.getElementById('time-display');
+  if (chartLocation) chartLocation.textContent = locLabel;
+  if (td) td.textContent = timeLabel;
+}
+
 // ─── State mutations ──────────────────────────────────────────────────────────
 function applyState(newState) {
   _state = { ..._state, ...newState };
   pushHash(_state);
   _syncConditionalUI();
+  _syncStatusReadout();
   maybeLoadFaintStars(_state);
   scheduleRender();
 }
@@ -298,10 +319,19 @@ function wireControls() {
       }
     }));
 
-  // UI language
-  document.getElementById('ui-lang')?.addEventListener('change', e => {
-    setUiLang(e.target.value);
-  });
+  // UI language (syncs header selector, sidebar selector, and chart labels)
+  const onUiLangChange = (val) => {
+    const ui = val === 'bn' ? 'bn' : 'en';
+    setUiLang(ui);
+    const headerLang = document.getElementById('header-ui-lang');
+    const sidebarLang = document.getElementById('ui-lang');
+    if (headerLang) headerLang.value = ui;
+    if (sidebarLang) sidebarLang.value = ui;
+    applyState({ lang: ui });
+    _syncFormValues();
+  };
+  document.getElementById('ui-lang')?.addEventListener('change', e => onUiLangChange(e.target.value));
+  document.getElementById('header-ui-lang')?.addEventListener('change', e => onUiLangChange(e.target.value));
 
   // Bangla numerals
   document.getElementById('bn-nums')?.addEventListener('change', e =>
@@ -368,8 +398,25 @@ function wireControls() {
     applyState({ compareMode: !_state.compareMode }));
 
   // Sidebar toggle
-  document.getElementById('btn-sidebar')?.addEventListener('click', () => {
-    document.getElementById('sidebar')?.classList.toggle('open');
+  const sidebar = document.getElementById('sidebar');
+  const sidebarButton = document.getElementById('btn-sidebar');
+  const sidebarBackdrop = document.getElementById('sidebar-backdrop');
+  const setSidebarOpen = (open) => {
+    sidebar?.classList.toggle('open', open);
+    sidebarButton?.setAttribute('aria-expanded', String(open));
+    document.body.classList.toggle('sidebar-open', open);
+    setTimeout(resizeCanvas, 220);
+  };
+  sidebarButton?.addEventListener('click', () => {
+    setSidebarOpen(!sidebar?.classList.contains('open'));
+  });
+  sidebarBackdrop?.addEventListener('click', () => setSidebarOpen(false));
+  document.getElementById('header-observation')?.addEventListener('click', () => {
+    setSidebarOpen(true);
+    document.getElementById('sec-datetime-h')?.scrollIntoView({ block: 'nearest' });
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') setSidebarOpen(false);
   });
 
   // Panel section toggles (accordion)
@@ -555,10 +602,11 @@ function _handleCanvasTap(rawX, rawY) {
 
   for (const st of [...(_data.stars || []), ...(_data.faintStars || [])]) {
     consider(st[1], st[2], st[3],
-      { name: st[5] || st[6] || `HIP ${st[0]}`, category: 'stars', con: st[7] });
+      { name: st[5] || st[6] || `HIP ${st[0]}`, category: 'stars', con: st[7],
+        hipId: st[0], bayer: st[6], ra: st[1], dec: st[2], bv: st[4] });
   }
   for (const m of (_data.messier || [])) {
-    consider(m[1], m[2], m[3], { name: m[5] || m[0], category: 'misc', con: m[4] }, 3);
+    consider(m[1], m[2], m[3], { name: m[5] || m[0], category: 'misc', dsoId: m[0], dsoType: m[4], ra: m[1], dec: m[2] }, 3);
   }
   for (const pl of _planets) {
     // Planet positions are already of-date: compute alt/az directly
@@ -567,21 +615,120 @@ function _handleCanvasTap(rawX, rawY) {
     const p = projectPoint(aa.alt, aa.az, layout, es, size);
     if (!p.visible) continue;
     const score = Math.hypot(p.x - x, p.y - y) - 6;
-    if (score < bestScore) { bestScore = score; best = { name: pl.name, category: 'planets', mag: pl.mag, alt: aa.alt, az: aa.az }; }
+    if (score < bestScore) {
+      bestScore = score;
+      best = { name: pl.name, category: 'planets', mag: pl.mag, alt: aa.alt, az: aa.az, ra: pl.ra, dec: pl.dec };
+    }
   }
   if (moonAA.alt >= minAlt) {
     const p = projectPoint(moonAA.alt, moonAA.az, layout, es, size);
     const score = Math.hypot(p.x - x, p.y - y) - 8;
     if (p.visible && score < bestScore) {
       bestScore = score;
-      best = { name: 'Moon', category: 'misc', mag: -12.7, alt: moonAA.alt, az: moonAA.az };
+      best = { name: 'Moon', category: 'misc', mag: -12.7, alt: moonAA.alt, az: moonAA.az, ra: moonRa, dec: moonDec };
     }
   }
 
   if (best) {
-    showInfoCard(best, _state, { k, moonPen });
+    showInfoCard(best, _state, { k, moonPen, jd, constellations: _data.constellations });
   } else {
     document.getElementById('info-card')?.style.setProperty('display', 'none');
+  }
+}
+
+function _openSearchHitInfo(hit) {
+  if (!hit || !_state) return;
+  const { year, month, day } = parseDate(_state.date);
+  const utcDate = bstToUtc(year, month, day, _state.hour, _state.minute, 0);
+  const jd = dateToJD(utcDate);
+  const { lat, lon } = _state;
+  const k = _state.k ?? 0.3;
+  const moonPhaseData = moonPhase(jd);
+  const moonEq = computeMoonPosition(jd, utcDate, lat, lon);
+  const moonAA = raDecToAltAz(moonEq.ra, moonEq.dec, jd, lat, lon);
+  const moonPen = _state.moonPenaltyEnabled
+    ? calcMoonPenalty(moonPhaseData.fraction, moonAA.alt, 0, 45, moonAA.az, true) : 0;
+  const computed = { k, moonPen, jd, constellations: _data.constellations };
+
+  if (hit.type === 'star' && hit.obj) {
+    const st = hit.obj;
+    const ep = precess(st[1], st[2], jd);
+    const aa = raDecToAltAz(ep.ra, ep.dec, jd, lat, lon);
+    showInfoCard({
+      name: st[5] || st[6] || `HIP ${st[0]}`,
+      category: 'stars',
+      con: st[7],
+      hipId: st[0],
+      bayer: st[6],
+      ra: st[1],
+      dec: st[2],
+      bv: st[4],
+      mag: st[3],
+      alt: aa.alt,
+      az: aa.az,
+    }, _state, computed);
+  } else if (hit.type === 'constellation' && hit.obj) {
+    const c = hit.obj;
+    const ep = precess(c.ra, c.dec, jd);
+    const aa = raDecToAltAz(ep.ra, ep.dec, jd, lat, lon);
+    showInfoCard({
+      name: c.name,
+      category: 'constellations',
+      conId: c.id,
+      ra: c.ra,
+      dec: c.dec,
+      alt: aa.alt,
+      az: aa.az,
+    }, _state, computed);
+  } else if (hit.type === 'planet' && hit.obj) {
+    const pl = hit.obj;
+    const aa = raDecToAltAz(pl.ra, pl.dec, jd, lat, lon);
+    showInfoCard({
+      name: pl.name,
+      category: 'planets',
+      mag: pl.mag,
+      ra: pl.ra,
+      dec: pl.dec,
+      alt: aa.alt,
+      az: aa.az,
+    }, _state, computed);
+  } else if (hit.type === 'dso' && hit.obj) {
+    const m = hit.obj;
+    const ep = precess(m[1], m[2], jd);
+    const aa = raDecToAltAz(ep.ra, ep.dec, jd, lat, lon);
+    showInfoCard({
+      name: m[5] || m[0],
+      category: 'misc',
+      dsoId: m[0],
+      dsoType: m[4],
+      mag: m[3],
+      ra: m[1],
+      dec: m[2],
+      alt: aa.alt,
+      az: aa.az,
+    }, _state, computed);
+  } else if (hit.type === 'moon') {
+    showInfoCard({
+      name: 'Moon',
+      category: 'misc',
+      mag: -12.7,
+      ra: moonEq.ra,
+      dec: moonEq.dec,
+      alt: moonAA.alt,
+      az: moonAA.az,
+    }, _state, computed);
+  } else if (hit.type === 'sun') {
+    const sunPos = sunPosition(jd);
+    const sunAA = raDecToAltAz(sunPos.ra, sunPos.dec, jd, lat, lon);
+    showInfoCard({
+      name: 'Sun',
+      category: 'misc',
+      mag: -26.7,
+      ra: sunPos.ra,
+      dec: sunPos.dec,
+      alt: sunAA.alt,
+      az: sunAA.az,
+    }, _state, computed);
   }
 }
 
@@ -599,8 +746,11 @@ function _populateConstellationSelect() {
   if (_conSelectLang === _state.lang && sel.options.length) return;
   _conSelectLang = _state.lang;
   const items = _data.constellations.map(c => {
-    const [a, b] = getLabel(_state.lang, c.name, 'constellations');
-    return { id: c.id, text: b && b !== a ? `${a} · ${b}` : a, sort: c.name };
+    const [a, b] = getLabel(_state.lang, c.name, 'constellations', c.id);
+    const enLabel = (c.id === 'CIR' ? 'Circinus' : c.id === 'PYX' ? 'Pyxis' : c.name);
+    const primary = _state.lang === 'en' ? enLabel : a;
+    const secondary = _state.lang === 'both' && b ? enLabel : (b && b !== primary ? b : '');
+    return { id: c.id, text: secondary ? `${primary} · ${secondary}` : primary, sort: enLabel };
   }).sort((x, y) => x.sort.localeCompare(y.sort));
   sel.innerHTML = items.map(i => `<option value="${i.id}">${i.text}</option>`).join('');
 }
@@ -621,6 +771,7 @@ function _syncFormValues() {
   const s = _state;
   if (!s) return;
   const pad = n => String(n).padStart(2, '0');
+  _syncStatusReadout();
   _populateConstellationSelect();
 
   _setVal('location-select', s.loc);
@@ -629,8 +780,6 @@ function _syncFormValues() {
   _setVal('input-date', s.date);
   _setVal('input-time', `${pad(s.hour)}:${pad(s.minute)}`);
   _setVal('time-slider', s.hour * 60 + s.minute);
-  const td = document.getElementById('time-display');
-  if (td) td.textContent = `${pad(s.hour)}:${pad(s.minute)} BST`;
 
   _setVal('bortle-select', s.bortle);
   const nelmVal = s.nelm ?? bortleNelm(s.bortle === 'custom' ? 5 : s.bortle);
@@ -686,8 +835,13 @@ async function boot() {
     loadNames(BASE),
   ]);
 
-  // 3. Set initial UI language
-  setUiLang('en');  // default; user can change via toggle
+  // 3. Set initial UI language (sync with hash lang if 'bn')
+  const initUi = _state.lang === 'bn' ? 'bn' : 'en';
+  setUiLang(initUi);
+  const headerLang = document.getElementById('header-ui-lang');
+  const sidebarLang = document.getElementById('ui-lang');
+  if (headerLang) headerLang.value = initUi;
+  if (sidebarLang) sidebarLang.value = initUi;
 
   // 4. Load data
   await loadData();
@@ -703,7 +857,7 @@ async function boot() {
   setupLayerToggles(_state, (newState) => { _state = newState; pushHash(_state); scheduleRender(); });
 
   // 8. Search
-  setupSearch(_data, _state, (hit) => { _highlighted = hit; scheduleRender(); });
+  setupSearch(_data, () => _state, (hit) => { _highlighted = hit; scheduleRender(); }, _openSearchHitInfo);
 
   // 9. Export panel
   setupExportPanel(_state, _data, _data.locations);
