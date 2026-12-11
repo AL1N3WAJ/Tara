@@ -43,7 +43,29 @@ function _saveUserOverrides() {
 }
 
 /** Normalise key whitespace (chart data uses thin spaces in multi-word names). */
-const nk = s => String(s).replace(/\s+/g, ' ');
+const nk = s => String(s || '').replace(/\s+/g, ' ').trim();
+
+/** Resolve disambiguated key (e.g. CIR vs PYX both named "Compass" in constellations.json). */
+function _resolveKey(category, englishKey, id = null) {
+  const key = nk(englishKey);
+  if (category === 'constellations' && id) {
+    const up = String(id).toUpperCase();
+    if (up === 'CIR') return 'Circinus';
+    if (up === 'PYX') return 'Pyxis';
+  }
+  return key;
+}
+
+function _lookupEntry(category, englishKey, id = null) {
+  const primary = _resolveKey(category, englishKey, id);
+  const fallback = nk(englishKey);
+  const userCat = _user[category] || {};
+  const shipCat = _shipped[category] || {};
+
+  const u = userCat[primary] || (primary !== fallback ? userCat[fallback] : null);
+  const s = shipCat[primary] || (primary !== fallback ? shipCat[fallback] : null);
+  return { userEntry: u, shippedEntry: s };
+}
 
 // ─── Lookup helpers ───────────────────────────────────────────────────────────
 
@@ -51,15 +73,25 @@ const nk = s => String(s).replace(/\s+/g, ' ');
  * Get Bangla name for an object.
  * @param {'constellations'|'stars'|'planets'|'misc'} category
  * @param {string} englishKey  English name as key (e.g. 'Orion', 'Sirius')
+ * @param {string|null} [id]   Optional catalogue/constellation id for disambiguation
  * @returns {string|null}  Bangla string or null if not found
  */
-export function getBn(category, englishKey) {
-  englishKey = nk(englishKey);
-  const userEntry     = (_user[category]    || {})[englishKey];
-  const shippedEntry  = (_shipped[category] || {})[englishKey];
-
+export function getBn(category, englishKey, id = null) {
+  if (!englishKey && !id) return null;
+  const { userEntry, shippedEntry } = _lookupEntry(category, englishKey, id);
   const bn = userEntry?.bn || shippedEntry?.bn || null;
-  return bn && bn.trim() !== '' ? bn : null;
+  return bn && bn.trim() !== '' ? bn.trim() : null;
+}
+
+/**
+ * Check whether an object's Bangla name is marked verified.
+ */
+export function isVerifiedBn(category, englishKey, id = null) {
+  if (!englishKey && !id) return false;
+  const { userEntry, shippedEntry } = _lookupEntry(category, englishKey, id);
+  if (userEntry?.bn && userEntry.bn.trim() !== '') return !!userEntry.verified;
+  if (shippedEntry?.bn && shippedEntry.bn.trim() !== '') return !!shippedEntry.verified;
+  return false;
 }
 
 /**
@@ -68,10 +100,11 @@ export function getBn(category, englishKey) {
  * @param {'en'|'bn'|'both'} lang
  * @param {string} englishName
  * @param {'constellations'|'stars'|'planets'|'misc'} category
+ * @param {string|null} [id]
  * @returns {string[]}  Array of lines to draw (index 0 = main, 1 = secondary if both)
  */
-export function getLabel(lang, englishName, category) {
-  const bn = getBn(category, englishName);
+export function getLabel(lang, englishName, category, id = null) {
+  const bn = getBn(category, englishName, id);
 
   if (lang === 'en') return [englishName];
   if (lang === 'bn') return bn ? [bn] : [englishName];
@@ -83,8 +116,8 @@ export function getLabel(lang, englishName, category) {
 /**
  * Convenience: get label as a single string (first line only).
  */
-export function getLabelMain(lang, englishName, category) {
-  return getLabel(lang, englishName, category)[0];
+export function getLabelMain(lang, englishName, category, id = null) {
+  return getLabel(lang, englishName, category, id)[0];
 }
 
 // ─── User editor API ─────────────────────────────────────────────────────────

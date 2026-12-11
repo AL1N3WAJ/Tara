@@ -19,7 +19,7 @@ import { projectAllSky, projectDirectional, fitConstellationView,
 import { effectiveLimit, starRadius, bvToColor,
          isVisible, milkyWayOpacity, horizonGlowColor,
          moonPenalty as calcMoonPenalty, nelm as bortleNelm } from './visibility.js';
-import { getLabel } from './names.js';
+import { getLabel, getBn } from './names.js';
 import { getPalette, pick } from './theme.js';
 
 // ─── Sky background gradients ─────────────────────────────────────────────────
@@ -84,7 +84,7 @@ function project(alt, az, cx, cy, R, proj, mode, state, size) {
  */
 export function computeLayout(state, size, data, jd, lat, lon) {
   const { w, h } = size;
-  let cx = w / 2, cy = h / 2, R = Math.min(w, h) / 2 - px(size, 44);
+  let cx = w / 2, cy = h / 2, R = Math.min(w, h) / 2 - px(size, 54);
   if (state.mode === 'constellation' && data?.constellations) {
     const con = data.constellations.find(c => c.id === state.conId);
     if (con?.lines) {
@@ -137,6 +137,9 @@ export async function renderChart(ctx, state, size, data, opts = {}) {
   const zoom     = opts.zoom || 1;
   const panX     = opts.panX || 0;
   const panY     = opts.panY || 0;
+  // Counter-scale label sizes gently when zoomed in so text stays sharp & uncrowded
+  const labelScale = Math.max(0.35, 1 / Math.pow(Math.max(1, zoom), 0.55));
+  const placedBoxes = [];
 
   // ── Layout (44px margin so N/E/S/W compass labels are always clearly visible)
   const cx0 = w / 2;
@@ -238,36 +241,42 @@ export async function renderChart(ctx, state, size, data, opts = {}) {
   if (layers.has('stars')) {
     const allStars = [...(data.stars || []), ...(data.faintStars || [])];
     drawStars(ctx, allStars, cx, cy, R, state.proj, mode, state, size,
-              jd, lat, lon, baseNelm, k, moonPen, layers, opts);
+              jd, lat, lon, baseNelm, k, moonPen, layers, opts, labelScale, placedBoxes);
   }
 
   // ── Deep-sky objects (Messier)
   if (layers.has('dso') && data.messier) {
     drawDSO(ctx, data.messier, cx, cy, R, state.proj, mode, state, size,
-            jd, lat, lon, baseNelm, k, moonPen, px(size, 2));
+            jd, lat, lon, baseNelm, k, moonPen, px(size, 2), layers, labelScale, placedBoxes);
   }
 
   // ── Planets
   if (layers.has('planets')) {
     drawPlanets(ctx, data.planets, cx, cy, R, state.proj, mode, state, size,
-                jd, lat, lon, baseNelm, k, moonPen, layers, px(size, 1));
+                jd, lat, lon, baseNelm, k, moonPen, layers, px(size, 1), labelScale, placedBoxes);
   }
 
   // ── Moon
   if (layers.has('moon')) {
     drawMoon(ctx, moonAltAz, moonPhaseData, cx, cy, R, state.proj, mode, state, size,
-             jd, lat, lon, layers, px(size, 1), opts);
+             jd, lat, lon, layers, px(size, 1), opts, labelScale, placedBoxes);
   }
 
   // ── Sun
   if (layers.has('sun')) {
-    drawSun(ctx, sunAltAz, twilight, cx, cy, R, state.proj, mode, state, size, layers, px(size, 1));
+    drawSun(ctx, sunAltAz, twilight, cx, cy, R, state.proj, mode, state, size, layers, px(size, 1), labelScale, placedBoxes);
   }
 
   // ── Constellation names
   if (layers.has('constellNames') && data.constellations) {
     drawConstellationNames(ctx, data.constellations, cx, cy, R, state.proj, mode, state, size,
-                           jd, lat, lon, baseNelm, k, moonPen, px(size, 1));
+                           jd, lat, lon, baseNelm, k, moonPen, px(size, 1), labelScale, placedBoxes);
+  }
+
+  // ── Search / selection highlight reticle
+  if (opts.highlighted) {
+    drawHighlight(ctx, opts.highlighted, data, cx, cy, R, state.proj, mode, state, size,
+                  jd, lat, lon, moonAltAz, sunAltAz, zoom, labelScale);
   }
 
   if (isAllSky) {
@@ -306,16 +315,93 @@ export async function renderChart(ctx, state, size, data, opts = {}) {
   }
 }
 
+// ─── Label placement & collision avoidance ────────────────────────────────────
+
+function _boxesOverlap(a, b) {
+  return !(a.x2 < b.x1 || a.x1 > b.x2 || a.y2 < b.y1 || a.y1 > b.y2);
+}
+
+/**
+ * Draw a 1- or 2-line label with bounding-box collision avoidance.
+ * Tries candidate anchor positions (right, left, above, below) when centered=false.
+ */
+function _placeLabel(ctx, labels, ax, ay, r, fs, opts = {}) {
+  const {
+    color = getPalette().text,
+    subColor = getPalette().textMuted,
+    centered = false,
+    placedBoxes = null,
+    pad = 3,
+    force = false,
+    fontWeight = '',
+  } = opts;
+
+  const mainText = labels[0];
+  if (!mainText) return false;
+  const subText = labels[1] || null;
+  const subFs = fs * 0.8;
+  const lineGap = fs * 1.2;
+
+  ctx.font = `${fontWeight}${fs}px "Noto Sans Bengali", "Inter", sans-serif`;
+  const mainW = ctx.measureText(mainText).width;
+  let subW = 0;
+  if (subText) {
+    ctx.font = `${subFs}px "Noto Sans Bengali", "Inter", sans-serif`;
+    subW = ctx.measureText(subText).width;
+  }
+  const blockW = Math.max(mainW, subW);
+  const blockH = subText ? fs + lineGap : fs * 1.05;
+
+  const candidates = centered
+    ? [{ tx: ax, ty: ay - (subText ? lineGap * 0.35 : 0), align: 'center', bx1: ax - blockW / 2, by1: ay - fs * 0.6 }]
+    : [
+        { tx: ax + r + pad, ty: ay, align: 'left', bx1: ax + r + pad, by1: ay - fs * 0.55 },
+        { tx: ax - r - pad, ty: ay, align: 'right', bx1: ax - r - pad - blockW, by1: ay - fs * 0.55 },
+        { tx: ax, ty: ay - r - pad - (subText ? lineGap : fs * 0.4), align: 'center', bx1: ax - blockW / 2, by1: ay - r - pad - blockH },
+        { tx: ax, ty: ay + r + pad + fs * 0.5, align: 'center', bx1: ax - blockW / 2, by1: ay + r + pad },
+      ];
+
+  let chosen = null;
+  for (const c of candidates) {
+    const box = {
+      x1: c.bx1 - 4,
+      y1: c.by1 - 3.5,
+      x2: c.bx1 + blockW + 4,
+      y2: c.by1 + blockH + 3.5,
+    };
+    if (!placedBoxes || force || !placedBoxes.some(b => _boxesOverlap(box, b))) {
+      chosen = { ...c, box };
+      break;
+    }
+  }
+  if (!chosen) return false;
+  if (placedBoxes) placedBoxes.push(chosen.box);
+
+  ctx.textAlign = chosen.align;
+  ctx.textBaseline = 'middle';
+  ctx.font = `${fontWeight}${fs}px "Noto Sans Bengali", "Inter", sans-serif`;
+  ctx.fillStyle = color;
+  ctx.fillText(mainText, chosen.tx, chosen.ty);
+
+  if (subText) {
+    ctx.font = `${subFs}px "Noto Sans Bengali", "Inter", sans-serif`;
+    ctx.fillStyle = subColor;
+    ctx.fillText(subText, chosen.tx, chosen.ty + lineGap);
+  }
+  return true;
+}
+
 // ─── Star drawing ─────────────────────────────────────────────────────────────
 
 function drawStars(ctx, stars, cx, cy, R, proj, mode, state, size,
-                   jd, lat, lon, baseNelm, k, moonPen, layers, opts) {
+                   jd, lat, lon, baseNelm, k, moonPen, layers, opts, labelScale = 1, placedBoxes = []) {
   if (!stars) return;
   const useColors   = layers.has('starColors');
   const showLabels  = layers.has('starNames');
   const showBelow   = opts.showBelowHorizon;
   const scaleFactor = px(size, 4);
   const labeled     = [];
+  const zoom        = opts.zoom || 1;
 
   for (const star of stars) {
     // star format: [id, ra, dec, mag, bv, name, bayer, con]
@@ -353,38 +439,28 @@ function drawStars(ctx, stars, cx, cy, R, proj, mode, state, size,
     ctx.arc(x, y, r, 0, Math.PI * 2);
     ctx.fill();
 
-    if (showLabels && name && r > px(size, 1.2)) {
-      labeled.push({ x, y, r, name, mag, bv });
+    if (showLabels && name) {
+      const hasBn = !!getBn('stars', name);
+      if (r > px(size, 1.05) || (hasBn && (zoom > 1.25 || mode === 'constellation' || mag <= 3.6))) {
+        labeled.push({ x, y, r, name, mag, bv, hasBn });
+      }
     }
   }
 
-  // Draw labels (simple, in brightness order)
+  // Draw labels in brightness order (with slight preference for verified Bengali stars at equal brightness)
   if (showLabels) {
-    labeled.sort((a, b) => a.mag - b.mag);
-    const placed = [];
+    labeled.sort((a, b) => (a.mag - (a.hasBn ? 0.25 : 0)) - (b.mag - (b.hasBn ? 0.25 : 0)));
+    const pad = px(size, 3) * labelScale;
     for (const s of labeled) {
       const labels = getLabel(state.lang, s.name, 'stars');
-      const fontSize = Math.max(px(size, 9), s.r * 1.8);
-      ctx.font = `${fontSize}px "Noto Sans Bengali", "Inter", sans-serif`;
-      ctx.fillStyle = getPalette().text;
-      ctx.textAlign  = 'left';
-      ctx.textBaseline = 'middle';
-
-      const lx = s.x + s.r + px(size, 3);
-      const ly = s.y;
-
-      // Simple collision avoidance
-      const tw = ctx.measureText(labels[0]).width;
-      const overlaps = placed.some(p => Math.abs(p.x - lx) < tw + 4 && Math.abs(p.y - ly) < fontSize + 2);
-      if (overlaps) continue;
-
-      ctx.fillText(labels[0], lx, ly);
-      if (labels[1]) {
-        ctx.font = `${fontSize * 0.8}px "Noto Sans Bengali", "Inter", sans-serif`;
-        ctx.fillStyle = getPalette().textMuted;
-        ctx.fillText(labels[1], lx, ly + fontSize);
-      }
-      placed.push({ x: lx, y: ly });
+      const baseFs = Math.min(px(size, 12.5), Math.max(px(size, 9.2), s.r * 1.55));
+      const fontSize = baseFs * labelScale;
+      _placeLabel(ctx, labels, s.x, s.y, s.r, fontSize, {
+        color: getPalette().text,
+        subColor: getPalette().textMuted,
+        placedBoxes,
+        pad,
+      });
     }
   }
 }
@@ -481,9 +557,11 @@ function buildStarMap(stars) {
 // ─── Constellation names ──────────────────────────────────────────────────────
 
 function drawConstellationNames(ctx, constellations, cx, cy, R, proj, mode, state, size,
-                                 jd, lat, lon, baseNelm, k, moonPen, lw) {
+                                 jd, lat, lon, baseNelm, k, moonPen, lw, labelScale = 1, placedBoxes = []) {
+  const baseFs = state.lang === 'bn' ? 11.2 : 10.5;
+  const fs = px(size, baseFs) * labelScale;
   for (const con of constellations) {
-    if (!con.ra || !con.dec) continue;
+    if (con.ra == null || con.dec == null) continue;
     if (state.mode === 'constellation' && con.id !== state.conId) continue;
     const ep = precess(con.ra, con.dec, jd);
     const { alt, az } = raDecToAltAz(ep.ra, ep.dec, jd, lat, lon);
@@ -492,18 +570,14 @@ function drawConstellationNames(ctx, constellations, cx, cy, R, proj, mode, stat
     const { x, y, visible } = project(alt, az, cx, cy, R, proj, mode, state, size);
     if (!visible) continue;
 
-    const labels = getLabel(state.lang, con.name, 'constellations');
-    const fs = px(size, 11);
-    ctx.font = `${fs}px "Noto Sans Bengali", "Inter", sans-serif`;
-    ctx.fillStyle = pick('rgba(100,150,255,0.85)', 0.85);
-    ctx.textAlign    = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(labels[0], x, y);
-    if (labels[1]) {
-      ctx.font = `${fs * 0.78}px "Noto Sans Bengali", "Inter", sans-serif`;
-      ctx.fillStyle = pick('rgba(80,120,200,0.7)', 0.7);
-      ctx.fillText(labels[1], x, y + fs + 2);
-    }
+    const labels = getLabel(state.lang, con.name, 'constellations', con.id);
+    _placeLabel(ctx, labels, x, y, 0, fs, {
+      color: pick('rgba(120,170,255,0.88)', 0.85),
+      subColor: pick('rgba(100,145,225,0.72)', 0.68),
+      centered: true,
+      placedBoxes: state.mode === 'constellation' ? null : placedBoxes,
+      force: state.mode === 'constellation',
+    });
   }
 }
 
@@ -546,7 +620,7 @@ function drawMilkyWay(ctx, milkyway, cx, cy, R, proj, mode, state, size, jd, lat
 // ─── Planets ──────────────────────────────────────────────────────────────────
 
 function drawPlanets(ctx, planets, cx, cy, R, proj, mode, state, size,
-                     jd, lat, lon, baseNelm, k, moonPen, layers, lw) {
+                     jd, lat, lon, baseNelm, k, moonPen, layers, lw, labelScale = 1, placedBoxes = []) {
   if (!planets || !planets.length) return;
   const showLabels = layers.has('starNames');
 
@@ -586,12 +660,14 @@ function drawPlanets(ctx, planets, cx, cy, R, proj, mode, state, size,
 
     if (showLabels) {
       const labels = getLabel(state.lang, planet.name, 'planets');
-      const fs = px(size, 10);
-      ctx.font      = `${fs}px "Noto Sans Bengali", "Inter", sans-serif`;
-      ctx.fillStyle = pick(colours[planet.name] || '#ccddff', 0.9);
-      ctx.textAlign = 'left';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(labels[0], x + r + px(size, 3), y);
+      const fs = px(size, 10) * labelScale;
+      _placeLabel(ctx, labels, x, y, r, fs, {
+        color: pick(colours[planet.name] || '#ccddff', 0.92),
+        subColor: pick('rgba(204,221,255,0.72)', 0.72),
+        placedBoxes,
+        pad: px(size, 3) * labelScale,
+        force: true,
+      });
     }
   }
 }
@@ -599,7 +675,7 @@ function drawPlanets(ctx, planets, cx, cy, R, proj, mode, state, size,
 // ─── Moon ─────────────────────────────────────────────────────────────────────
 
 function drawMoon(ctx, moonAltAz, phaseData, cx, cy, R, proj, mode, state, size,
-                  jd, lat, lon, layers, lw, opts) {
+                  jd, lat, lon, layers, lw, opts, labelScale = 1, placedBoxes = []) {
   const { alt, az } = moonAltAz;
   if (alt < 1) return;
 
@@ -644,18 +720,20 @@ function drawMoon(ctx, moonAltAz, phaseData, cx, cy, R, proj, mode, state, size,
 
   if (layers.has('starNames')) {
     const labels = getLabel(state.lang, 'Moon', 'misc');
-    const fs = px(size, 9);
-    ctx.font = `${fs}px "Noto Sans Bengali", "Inter", sans-serif`;
-    ctx.fillStyle = pick('rgba(200,200,255,0.9)', 0.9);
-    ctx.textAlign = 'left';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(labels[0], x + r + px(size, 3), y);
+    const fs = px(size, 9.5) * labelScale;
+    _placeLabel(ctx, labels, x, y, r, fs, {
+      color: pick('rgba(200,200,255,0.92)', 0.92),
+      subColor: pick('rgba(200,200,255,0.7)', 0.7),
+      placedBoxes,
+      pad: px(size, 3) * labelScale,
+      force: true,
+    });
   }
 }
 
 // ─── Sun ─────────────────────────────────────────────────────────────────────
 
-function drawSun(ctx, sunAltAz, twilight, cx, cy, R, proj, mode, state, size, layers, lw) {
+function drawSun(ctx, sunAltAz, twilight, cx, cy, R, proj, mode, state, size, layers, lw, labelScale = 1, placedBoxes = []) {
   const { alt, az } = sunAltAz;
   if (alt < -18) return;   // deep night — don't draw
 
@@ -680,12 +758,14 @@ function drawSun(ctx, sunAltAz, twilight, cx, cy, R, proj, mode, state, size, la
 
     if (layers.has('starNames')) {
       const labels = getLabel(state.lang, 'Sun', 'misc');
-      const fs = px(size, 10);
-      ctx.font = `${fs}px "Noto Sans Bengali", "Inter", sans-serif`;
-      ctx.fillStyle = pick('#ffdd44');
-      ctx.textAlign = 'left';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(labels[0], x + r + px(size, 3), y);
+      const fs = px(size, 10) * labelScale;
+      _placeLabel(ctx, labels, x, y, r, fs, {
+        color: pick('#ffdd44'),
+        subColor: pick('rgba(255,221,68,0.75)', 0.75),
+        placedBoxes,
+        pad: px(size, 3) * labelScale,
+        force: true,
+      });
     }
   }
   // If below horizon, twilight colour is handled in skyBg
@@ -694,7 +774,8 @@ function drawSun(ctx, sunAltAz, twilight, cx, cy, R, proj, mode, state, size, la
 // ─── Deep Sky Objects (Messier) ───────────────────────────────────────────────
 
 function drawDSO(ctx, messier, cx, cy, R, proj, mode, state, size,
-                 jd, lat, lon, baseNelm, k, moonPen, lw) {
+                 jd, lat, lon, baseNelm, k, moonPen, lw, layers, labelScale = 1, placedBoxes = []) {
+  const showLabels = layers?.has('starNames');
   for (const obj of messier) {
     // obj = [id, ra, dec, mag, type, name]
     const [id, ra, dec, mag, type, name] = obj;
@@ -711,23 +792,141 @@ function drawDSO(ctx, messier, cx, cy, R, proj, mode, state, size,
     ctx.lineWidth   = lw;
 
     // Type-specific icon
-    if (type === 'Gc' || type === 'Oc') {
+    if (type === 'Gc' || type === 'Oc' || type === 'gc' || type === 'oc') {
       ctx.beginPath();
       ctx.arc(x, y, r, 0, Math.PI * 2);
       ctx.stroke();
-      if (type === 'Gc') {
+      if (type === 'Gc' || type === 'gc') {
         ctx.beginPath();
         ctx.moveTo(x - r, y); ctx.lineTo(x + r, y);
         ctx.moveTo(x, y - r); ctx.lineTo(x, y + r);
         ctx.stroke();
       }
-    } else if (type === 'Nb' || type === 'SNR') {
+    } else if (type === 'Nb' || type === 'SNR' || type === 'nb' || type === 'snr') {
       ctx.strokeRect(x - r, y - r, r * 2, r * 2);
     } else {
       ctx.beginPath();
       ctx.ellipse(x, y, r * 1.5, r * 0.7, 0, 0, Math.PI * 2);
       ctx.stroke();
     }
+
+    if (showLabels && (name || id)) {
+      const key = name || id;
+      const labels = getLabel(state.lang, key, 'misc', id);
+      const fs = px(size, 9) * labelScale;
+      _placeLabel(ctx, labels, x, y, r, fs, {
+        color: pick('rgba(130,220,180,0.88)', 0.85),
+        subColor: pick('rgba(130,220,180,0.68)', 0.68),
+        placedBoxes,
+        pad: px(size, 3) * labelScale,
+      });
+    }
+  }
+}
+
+// ─── Highlight Reticle ────────────────────────────────────────────────────────
+
+function drawHighlight(ctx, hit, data, cx, cy, R, proj, mode, state, size,
+                       jd, lat, lon, moonAltAz, sunAltAz, zoom, labelScale) {
+  const pal = getPalette();
+  const ringColor = pal.mono ? pal.star : pal.accent;
+  const ringR = px(size, 13) / Math.max(1, Math.pow(zoom, 0.6));
+  const lw = Math.max(1, px(size, 1.5) / Math.max(1, Math.pow(zoom, 0.5)));
+
+  const drawReticle = (x, y, labels) => {
+    ctx.save();
+    ctx.strokeStyle = ringColor;
+    ctx.lineWidth = lw;
+    ctx.beginPath();
+    ctx.arc(x, y, ringR, 0, Math.PI * 2);
+    ctx.stroke();
+    const t0 = ringR + lw * 2;
+    const t1 = ringR + px(size, 5) / Math.max(1, Math.pow(zoom, 0.5));
+    for (const [dx, dy] of [[1,0],[-1,0],[0,1],[0,-1]]) {
+      ctx.beginPath();
+      ctx.moveTo(x + dx * t0, y + dy * t0);
+      ctx.lineTo(x + dx * t1, y + dy * t1);
+      ctx.stroke();
+    }
+    if (labels?.[0]) {
+      _placeLabel(ctx, labels, x, y, ringR + 2, px(size, 11) * labelScale, {
+        color: ringColor,
+        subColor: pal.textMuted,
+        force: true,
+        fontWeight: 'bold ',
+        pad: px(size, 4) * labelScale,
+      });
+    }
+    ctx.restore();
+  };
+
+  if (hit.type === 'star' && hit.obj) {
+    const s = hit.obj;
+    const ep = precess(s[1], s[2], jd);
+    const { alt, az } = raDecToAltAz(ep.ra, ep.dec, jd, lat, lon);
+    if (alt < -1 && !state.showBelowHorizon) return;
+    const p = project(alt, az, cx, cy, R, proj, mode, state, size);
+    if (!p.visible) return;
+    const name = s[5] || s[6] || `HIP ${s[0]}`;
+    const labels = s[5] ? getLabel(state.lang, s[5], 'stars') : [name];
+    drawReticle(p.x, p.y, labels);
+  } else if (hit.type === 'planet' && hit.obj) {
+    const pl = hit.obj;
+    const ep = precess(pl.ra, pl.dec, jd);
+    const { alt, az } = raDecToAltAz(ep.ra, ep.dec, jd, lat, lon);
+    if (alt < 0 && !state.showBelowHorizon) return;
+    const p = project(alt, az, cx, cy, R, proj, mode, state, size);
+    if (!p.visible) return;
+    drawReticle(p.x, p.y, getLabel(state.lang, pl.name, 'planets'));
+  } else if (hit.type === 'dso' && hit.obj) {
+    const m = hit.obj;
+    const ep = precess(m[1], m[2], jd);
+    const { alt, az } = raDecToAltAz(ep.ra, ep.dec, jd, lat, lon);
+    if (alt < 0 && !state.showBelowHorizon) return;
+    const p = project(alt, az, cx, cy, R, proj, mode, state, size);
+    if (!p.visible) return;
+    drawReticle(p.x, p.y, getLabel(state.lang, m[5] || m[0], 'misc', m[0]));
+  } else if (hit.type === 'moon') {
+    if (moonAltAz.alt < 0 && !state.showBelowHorizon) return;
+    const p = project(moonAltAz.alt, moonAltAz.az, cx, cy, R, proj, mode, state, size);
+    if (!p.visible) return;
+    drawReticle(p.x, p.y, getLabel(state.lang, 'Moon', 'misc'));
+  } else if (hit.type === 'sun') {
+    if (sunAltAz.alt < -18 && !state.showBelowHorizon) return;
+    const p = project(sunAltAz.alt, sunAltAz.az, cx, cy, R, proj, mode, state, size);
+    if (!p.visible) return;
+    drawReticle(p.x, p.y, getLabel(state.lang, 'Sun', 'misc'));
+  } else if (hit.type === 'constellation' && hit.obj) {
+    const con = hit.obj;
+    const starMap = buildStarMap(data.stars);
+    ctx.save();
+    ctx.strokeStyle = ringColor;
+    ctx.lineWidth = lw * 1.4;
+    for (const seg of (con.lines || [])) {
+      const sA = starMap.get(seg[0]), sB = starMap.get(seg[1]);
+      if (!sA || !sB) continue;
+      const epA = precess(sA[1], sA[2], jd), epB = precess(sB[1], sB[2], jd);
+      const aaA = raDecToAltAz(epA.ra, epA.dec, jd, lat, lon);
+      const aaB = raDecToAltAz(epB.ra, epB.dec, jd, lat, lon);
+      if (aaA.alt < -5 || aaB.alt < -5) continue;
+      const pA = project(aaA.alt, aaA.az, cx, cy, R, proj, mode, state, size);
+      const pB = project(aaB.alt, aaB.az, cx, cy, R, proj, mode, state, size);
+      if (!pA.visible || !pB.visible) continue;
+      ctx.beginPath();
+      ctx.moveTo(pA.x, pA.y);
+      ctx.lineTo(pB.x, pB.y);
+      ctx.stroke();
+    }
+    if (con.ra != null && con.dec != null) {
+      const ep = precess(con.ra, con.dec, jd);
+      const { alt, az } = raDecToAltAz(ep.ra, ep.dec, jd, lat, lon);
+      if (alt > -5) {
+        const p = project(alt, az, cx, cy, R, proj, mode, state, size);
+        const showConLbl = !(state.layers || []).includes('constellNames');
+        if (p.visible) drawReticle(p.x, p.y, showConLbl ? getLabel(state.lang, con.name, 'constellations', con.id) : null);
+      }
+    }
+    ctx.restore();
   }
 }
 
@@ -856,15 +1055,15 @@ function drawHorizon(ctx, cx, cy, R, state, size, layers, lw) {
   if (!layers.has('compass')) return;
 
   // Cardinal directions (N, E, S, W) — high contrast outside horizon ring
-  const fs = px(size, 14);
+  const fs = px(size, 12.5);
   ctx.textAlign    = 'center';
   ctx.textBaseline = 'middle';
 
   const main = COMPASS.slice(0, 4);
   for (const { az, en, bn } of main) {
     const azR = az * Math.PI / 180;
-    const lx  = cx - Math.sin(azR) * (R + px(size, 22));   // E is left
-    const ly  = cy - Math.cos(azR) * (R + px(size, 22));
+    const lx  = cx - Math.sin(azR) * (R + px(size, 18));   // E is left
+    const ly  = cy - Math.cos(azR) * (R + px(size, 18));
 
     const label = state.lang === 'en' ? en
                 : state.lang === 'bn' ? bn
@@ -872,8 +1071,8 @@ function drawHorizon(ctx, cx, cy, R, state, size, layers, lw) {
 
     ctx.font = `bold ${fs}px "Noto Sans Bengali", "Inter", sans-serif`;
     const tw = ctx.measureText(label).width;
-    const padX = px(size, 7);
-    const boxH = fs + px(size, 6);
+    const padX = px(size, 6);
+    const boxH = fs + px(size, 5);
 
     // Dark pill background for crisp legibility
     ctx.fillStyle = getPalette().mono ? getPalette().bg : 'rgba(0,0,0,0.85)';

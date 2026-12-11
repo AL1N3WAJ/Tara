@@ -6,7 +6,7 @@
 
 import { setPrintMode } from './theme.js';
 import { BORTLE_PRESETS, nelm as bortleNelm, constellationStatus, effectiveLimit } from './visibility.js';
-import { getLabel, allNamesForEditor, setUserBn, clearUserBn, exportMergedNames, importNames } from './names.js';
+import { getLabel, getBn, isVerifiedBn, allNamesForEditor, setUserBn, clearUserBn, exportMergedNames, importNames } from './names.js';
 import { toBanglaNum, toBanglaDate, precess, raDecToAltAz, riseTransitSet } from './astro.js';
 import { pushHash, DEFAULT_LAYERS } from './urlstate.js';
 import { exportSingle, exportMonth, exportYear, shareChart } from './export.js';
@@ -28,9 +28,11 @@ export function t(key) {
 }
 
 export function setUiLang(lang) {
-  _uiLang = lang;
-  document.documentElement.lang = lang === 'bn' ? 'bn' : 'en';
+  _uiLang = lang === 'bn' ? 'bn' : 'en';
+  document.documentElement.lang = _uiLang;
   _applyI18n();
+  _populateLocationSelect();
+  populateBortleSelect();
 }
 
 function _applyI18n() {
@@ -59,6 +61,7 @@ export function setLocations(locs) {
 function _populateLocationSelect() {
   const sel = document.getElementById('location-select');
   if (!sel) return;
+  const prev = sel.value;
   sel.innerHTML = '';
   for (const loc of _locations) {
     const opt = document.createElement('option');
@@ -70,6 +73,7 @@ function _populateLocationSelect() {
   custom.value = 'custom';
   custom.textContent = t('locationCustom');
   sel.appendChild(custom);
+  if (prev) sel.value = prev;
 }
 
 // ─── Bortle select ────────────────────────────────────────────────────────────
@@ -77,6 +81,7 @@ function _populateLocationSelect() {
 export function populateBortleSelect() {
   const sel = document.getElementById('bortle-select');
   if (!sel) return;
+  const prev = sel.value;
   sel.innerHTML = '';
   for (const p of BORTLE_PRESETS) {
     const opt = document.createElement('option');
@@ -88,6 +93,7 @@ export function populateBortleSelect() {
   custom.value = 'custom';
   custom.textContent = t('bortleCustom');
   sel.appendChild(custom);
+  if (prev) sel.value = prev;
 }
 
 // ─── Info panel ───────────────────────────────────────────────────────────────
@@ -162,7 +168,7 @@ export function updateVisibleTonightPanel(constellations, starMap, state, comput
     div.tabIndex = 0;
     div.setAttribute('role', 'button');
 
-    const labels = getLabel(state.lang, con.name, 'constellations');
+    const labels = getLabel(state.lang, con.name, 'constellations', con.id);
     const badge  = stat.status === 'full'
       ? `<span class="badge badge-full">${t('full')}</span>`
       : `<span class="badge badge-partial">${t('partial')}</span>`;
@@ -189,31 +195,122 @@ export function updateVisibleTonightPanel(constellations, starMap, state, comput
 
 // ─── Object info card (tap/click) ─────────────────────────────────────────────
 
+const _esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
+
+function _fmtNum(val, state) {
+  return state.bnNums ? toBanglaNum(val) : String(val);
+}
+
+function _fmtRA(raHours, state) {
+  if (raHours == null) return '—';
+  const totalSec = Math.round(((raHours % 24) + 24) % 24 * 3600);
+  const h = Math.floor(totalSec / 3600);
+  const m = Math.floor((totalSec % 3600) / 60);
+  return _fmtNum(`${String(h).padStart(2, '0')}h ${String(m).padStart(2, '0')}m`, state);
+}
+
+function _fmtDec(decDeg, state) {
+  if (decDeg == null) return '—';
+  const sign = decDeg >= 0 ? '+' : '−';
+  const abs = Math.abs(decDeg);
+  const d = Math.floor(abs);
+  const m = Math.round((abs - d) * 60);
+  return _fmtNum(`${sign}${String(d).padStart(2, '0')}° ${String(m).padStart(2, '0')}′`, state);
+}
+
 export function showInfoCard(obj, state, computed) {
   const card = document.getElementById('info-card');
   if (!card) return;
 
-  const labels = getLabel(state.lang, obj.name, obj.category);
+  const lang = state.lang || (_uiLang === 'bn' ? 'bn' : 'both');
+  const labels = getLabel(lang, obj.name, obj.category, obj.conId || obj.dsoId);
+  const bnName = getBn(obj.category, obj.name, obj.conId || obj.dsoId);
+  const bnVerified = isVerifiedBn(obj.category, obj.name, obj.conId || obj.dsoId);
+
   const baseNelm = state.bortle === 'custom' && state.nelm != null
     ? state.nelm : bortleNelm(state.bortle);
   const k       = computed?.k ?? state.k ?? 0.3;
   const moonPen = computed?.moonPen ?? 0;
   const limit   = effectiveLimit(baseNelm, obj.alt ?? 90, k, moonPen);
-  const isVis   = obj.mag != null && obj.mag <= limit && (obj.alt ?? 0) > 0;
+  const isVis   = obj.category === 'constellations'
+    ? (obj.alt ?? 0) > 0
+    : (obj.mag != null ? obj.mag <= limit && (obj.alt ?? 0) > 0 : (obj.alt ?? 0) > 0);
+
+  // Resolve constellation code to full localized name + IAU code
+  let conDisplay = obj.con || '';
+  if (obj.con && computed?.constellations) {
+    const cObj = computed.constellations.find(c =>
+      c.code?.toLowerCase() === obj.con.toLowerCase() || c.id === obj.con.toUpperCase()
+    );
+    if (cObj) {
+      const cLabels = getLabel(lang, cObj.name, 'constellations', cObj.id);
+      conDisplay = cLabels[1] ? `${cLabels[0]} · ${cLabels[1]} (${cObj.id})` : `${cLabels[0]} (${cObj.id})`;
+    }
+  }
+
+  // Scientific identifier line (always accessible)
+  const sciParts = [];
+  if (obj.hipId) sciParts.push(`HIP ${obj.hipId}`);
+  if (obj.bayer && obj.con) sciParts.push(`${obj.bayer} ${obj.con}`);
+  else if (obj.bayer) sciParts.push(obj.bayer);
+  if (obj.dsoId) sciParts.push(obj.dsoId);
+  if (obj.conId) sciParts.push(obj.conId);
+  if (bnName && labels[0] === bnName && obj.name && !labels[1]) {
+    sciParts.unshift(obj.name);
+  }
+  const sciLine = sciParts.join(' · ');
+
+  // Category label
+  const catLabel = obj.category === 'stars' ? t('layerStars')
+    : obj.category === 'planets' ? t('layerPlanets')
+    : obj.category === 'constellations' ? t('constellation')
+    : obj.dsoId ? t('dsoLabel')
+    : t('category');
+
+  // Secondary subtitle
+  const subTitle = labels[1] || (bnName && labels[0] === bnName && obj.name !== bnName ? obj.name : '');
+
+  // Rise / Transit / Set if ra/dec & jd provided
+  let rtsStr = '';
+  if (obj.ra != null && obj.dec != null && computed?.jd != null) {
+    const rts = riseTransitSet(obj.ra, obj.dec, computed.jd, state.lat, state.lon);
+    if (rts) {
+      rtsStr = `${_fmtTime(rts.rise, state)} / ${_fmtTime(rts.transit, state)} / ${_fmtTime(rts.set, state)}`;
+    }
+  }
+
+  const belowHorizon = obj.alt != null && obj.alt <= 0;
 
   card.innerHTML = `
-    <button class="info-card-close" aria-label="Close">×</button>
-    <div class="object-category">${obj.category === 'stars' ? t('layerStars') : obj.category === 'planets' ? t('layerPlanets') : t('category')}</div>
-    <h3>${labels[0]}</h3>
-    ${labels[1] ? `<p class="info-card-en">${labels[1]}</p>` : ''}
-    <dl>
-      <dt>${t('magnitude')}</dt>  <dd>${obj.mag?.toFixed(2) ?? '—'}</dd>
-      <dt>${t('altitude')}</dt>   <dd>${obj.alt?.toFixed(1) ?? '—'}°</dd>
-      <dt>${t('azimuth')}</dt>    <dd>${obj.az?.toFixed(1) ?? '—'}°</dd>
-      ${obj.con ? `<dt>${t('constellation')}</dt><dd>${obj.con}</dd>` : ''}
-      <dt>${t('visible')}</dt>
-      <dd>${isVis ? t('yes') : t('no')} (${t('atBortle')} ${state.bortle === 'custom' ? `NELM ${baseNelm.toFixed(1)}` : state.bortle})</dd>
+    <button class="info-card-close" type="button" aria-label="Close">×</button>
+    <div class="object-category">${_esc(catLabel)}</div>
+    <h3>${_esc(labels[0])}</h3>
+    ${subTitle ? `<p class="info-card-sub">${_esc(subTitle)}</p>` : ''}
+    ${sciLine ? `<p class="info-card-id">${_esc(sciLine)}</p>` : ''}
+    ${belowHorizon ? `<p class="info-card-note">${_esc(t('belowHorizonNotice'))}</p>` : ''}
+    <dl class="info-dl-essential">
+      ${obj.mag != null ? `<dt>${_esc(t('magnitude'))}</dt><dd>${_esc(_fmtNum(obj.mag.toFixed(2), state))}</dd>` : ''}
+      <dt>${_esc(t('altitude'))}</dt><dd>${obj.alt != null ? _esc(_fmtNum(obj.alt.toFixed(1), state)) + '°' : '—'}</dd>
+      <dt>${_esc(t('azimuth'))}</dt><dd>${obj.az != null ? _esc(_fmtNum(obj.az.toFixed(1), state)) + '°' : '—'}</dd>
+      ${conDisplay ? `<dt>${_esc(t('constellation'))}</dt><dd>${_esc(conDisplay)}</dd>` : ''}
+      <dt>${_esc(t('visible'))}</dt>
+      <dd>${_esc(isVis ? t('yes') : t('no'))} (${_esc(t('atBortle'))} ${_esc(_fmtNum(state.bortle === 'custom' ? `NELM ${baseNelm.toFixed(1)}` : state.bortle, state))})</dd>
     </dl>
+    <details class="info-more">
+      <summary>${_esc(t('moreDetails'))}</summary>
+      <dl class="info-dl-more">
+        ${obj.hipId ? `<dt>${_esc(t('catalogueId'))}</dt><dd>HIP ${_esc(obj.hipId)}</dd>` : ''}
+        ${obj.dsoId ? `<dt>${_esc(t('catalogueId'))}</dt><dd>${_esc(obj.dsoId)}</dd>` : ''}
+        ${obj.conId ? `<dt>${_esc(t('catalogueId'))}</dt><dd>${_esc(obj.conId)}</dd>` : ''}
+        ${obj.bayer ? `<dt>${_esc(t('bayerDesig'))}</dt><dd>${_esc(obj.bayer)}${obj.con ? ' ' + _esc(obj.con) : ''}</dd>` : ''}
+        ${obj.ra != null ? `<dt>${_esc(t('equatorialCoords'))}</dt><dd>${_esc(_fmtRA(obj.ra, state))} · ${_esc(_fmtDec(obj.dec, state))}</dd>` : ''}
+        ${obj.bv != null ? `<dt>${_esc(t('colorIndex'))}</dt><dd>${_esc(_fmtNum(obj.bv.toFixed(2), state))}</dd>` : ''}
+        ${rtsStr ? `<dt>${_esc(t('riseTransitSet'))}</dt><dd>${_esc(rtsStr)}</dd>` : ''}
+      </dl>
+      ${bnName
+        ? (bnVerified ? `<p class="info-bn-status">${_esc(t('verifiedBnName'))}</p>` : '')
+        : `<p class="info-bn-status info-bn-fallback">${_esc(t('fallbackEnNotice'))}</p>`}
+    </details>
   `;
   card.style.display = 'block';
   card.querySelector('.info-card-close').onclick = () => { card.style.display = 'none'; };
@@ -329,27 +426,230 @@ function _bindNameEditorRows(modal) {
 
 // ─── Search ───────────────────────────────────────────────────────────────────
 
-export function setupSearch(data, state, onHighlight) {
+function _normSearch(str) {
+  return String(str || '').normalize('NFC').replace(/\s+/g, ' ').trim().toLowerCase();
+}
+
+function _scoreMatch(terms, q) {
+  let best = Infinity;
+  for (const raw of terms) {
+    if (!raw) continue;
+    const s = _normSearch(raw);
+    if (!s) continue;
+    if (s === q) best = Math.min(best, 0);
+    else if (s.startsWith(q)) best = Math.min(best, 1);
+    else if (s.includes(q)) best = Math.min(best, 2);
+  }
+  return best;
+}
+
+export function setupSearch(data, stateOrGetter, onHighlight, onSelect = null) {
   const inp = document.getElementById('search-input');
   if (!inp) return;
 
+  const wrap = inp.closest('.search-wrap') || inp.parentElement;
+  let list = document.getElementById('search-results');
+  if (!list && wrap) {
+    list = document.createElement('ul');
+    list.id = 'search-results';
+    list.className = 'search-results hidden';
+    list.setAttribute('role', 'listbox');
+    wrap.appendChild(list);
+  }
+
+  let _results = [];
+  let _activeIdx = -1;
+
+  const getState = () => (typeof stateOrGetter === 'function' ? stateOrGetter() : stateOrGetter);
+
+  const closeList = () => {
+    list?.classList.add('hidden');
+    _activeIdx = -1;
+  };
+
+  const buildCandidates = (q) => {
+    const state = getState();
+    const lang = state?.lang || 'both';
+    const matches = [];
+
+    // 1. Constellations
+    for (const c of (data.constellations || [])) {
+      const bn = getBn('constellations', c.name, c.id);
+      const en = c.name.replace(/\s+/g, ' ');
+      const score = _scoreMatch([bn, en, c.id, c.code], q);
+      if (score < Infinity) {
+        const labels = getLabel(lang, c.name, 'constellations', c.id);
+        matches.push({
+          score,
+          sortMag: -5,
+          hit: { type: 'constellation', obj: c },
+          title: labels[0],
+          sub: labels[1] || (bn && labels[0] === bn ? en : ''),
+          meta: `${c.id} · ${t('constellation')}`,
+        });
+      }
+    }
+
+    // 2. Planets + Moon + Sun
+    for (const p of (data.planets || [])) {
+      const bn = getBn('planets', p.name);
+      const score = _scoreMatch([bn, p.name], q);
+      if (score < Infinity) {
+        const labels = getLabel(lang, p.name, 'planets');
+        matches.push({
+          score,
+          sortMag: p.mag ?? -2,
+          hit: { type: 'planet', obj: p },
+          title: labels[0],
+          sub: labels[1] || (bn && labels[0] === bn ? p.name : ''),
+          meta: t('layerPlanets'),
+        });
+      }
+    }
+    for (const body of [
+      { key: 'Moon', type: 'moon', meta: t('moonLabel') },
+      { key: 'Sun', type: 'sun', meta: t('sunLabel') },
+    ]) {
+      const bn = getBn('misc', body.key);
+      const score = _scoreMatch([bn, body.key], q);
+      if (score < Infinity) {
+        const labels = getLabel(lang, body.key, 'misc');
+        matches.push({
+          score,
+          sortMag: -10,
+          hit: { type: body.type, obj: { name: body.key } },
+          title: labels[0],
+          sub: labels[1] || (bn && labels[0] === bn ? body.key : ''),
+          meta: body.meta,
+        });
+      }
+    }
+
+    // 3. Bright & loaded faint stars (name, Bengali name, HIP ID, Bayer + constellation)
+    const allStars = [...(data.stars || []), ...(data.faintStars || [])];
+    for (const s of allStars) {
+      const name = s[5];
+      const bayer = s[6] || '';
+      const con = s[7] || '';
+      const hip = `HIP ${s[0]}`;
+      const bayerCon = bayer && con ? `${bayer} ${con}` : bayer;
+      const bn = name ? getBn('stars', name) : null;
+      const score = _scoreMatch([bn, name, hip, String(s[0]), bayerCon, bayer], q);
+      if (score < Infinity) {
+        const displayEn = name || bayerCon || hip;
+        const labels = name ? getLabel(lang, name, 'stars') : [displayEn];
+        matches.push({
+          score,
+          sortMag: s[3] ?? 6,
+          hit: { type: 'star', obj: s },
+          title: labels[0],
+          sub: labels[1] || (bn && labels[0] === bn ? displayEn : ''),
+          meta: [hip, bayerCon, `mag ${s[3]?.toFixed(1) ?? '—'}`].filter(Boolean).join(' · '),
+        });
+      }
+    }
+
+    // 4. Deep-sky objects (Messier / NGC / Magellanic Clouds)
+    for (const m of (data.messier || [])) {
+      const [id, , , mag, , name] = m;
+      const key = name || id;
+      const bn = getBn('misc', key, id);
+      const score = _scoreMatch([bn, name, id], q);
+      if (score < Infinity) {
+        const labels = getLabel(lang, key, 'misc', id);
+        matches.push({
+          score,
+          sortMag: mag ?? 4,
+          hit: { type: 'dso', obj: m },
+          title: labels[0],
+          sub: labels[1] || (bn && labels[0] === bn ? key : ''),
+          meta: `${id} · ${t('dsoLabel')}`,
+        });
+      }
+    }
+
+    matches.sort((a, b) => (a.score - b.score) || (a.sortMag - b.sortMag));
+    return matches.slice(0, 10);
+  };
+
+  const renderResults = (items, query) => {
+    if (!list) return;
+    _results = items;
+    _activeIdx = -1;
+    if (!query) { closeList(); return; }
+    if (!items.length) {
+      list.innerHTML = `<li class="search-empty">${_esc(t('searchNoResults'))}</li>`;
+      list.classList.remove('hidden');
+      return;
+    }
+    list.innerHTML = items.map((item, idx) => `
+      <li class="search-item" role="option" data-idx="${idx}" aria-selected="false">
+        <span class="search-item-main">
+          <strong>${_esc(item.title)}</strong>
+          ${item.sub ? `<small>${_esc(item.sub)}</small>` : ''}
+        </span>
+        <span class="search-item-meta">${_esc(item.meta)}</span>
+      </li>
+    `).join('');
+    list.classList.remove('hidden');
+
+    list.querySelectorAll('.search-item').forEach(li => {
+      li.addEventListener('mousedown', (e) => {
+        e.preventDefault();
+        const item = _results[Number(li.dataset.idx)];
+        if (item) chooseItem(item);
+      });
+    });
+  };
+
+  const chooseItem = (item) => {
+    inp.value = item.title;
+    closeList();
+    onHighlight(item.hit);
+    onSelect?.(item.hit);
+  };
+
   inp.addEventListener('input', () => {
-    const q = inp.value.trim().toLowerCase();
-    if (!q) { onHighlight(null); return; }
+    const q = _normSearch(inp.value);
+    if (!q) {
+      closeList();
+      onHighlight(null);
+      return;
+    }
+    const items = buildCandidates(q);
+    renderResults(items, q);
+    onHighlight(items[0]?.hit || null);
+  });
 
-    // Search stars
-    const star = (data.stars || []).find(s =>
-      s[5]?.toLowerCase().includes(q)
-    );
-    if (star) { onHighlight({ type: 'star', obj: star }); return; }
+  inp.addEventListener('keydown', (e) => {
+    if (!_results.length) {
+      if (e.key === 'Escape') { closeList(); inp.blur(); }
+      return;
+    }
+    if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      _activeIdx = (_activeIdx + 1) % _results.length;
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      _activeIdx = (_activeIdx - 1 + _results.length) % _results.length;
+    } else if (e.key === 'Enter') {
+      e.preventDefault();
+      chooseItem(_results[_activeIdx >= 0 ? _activeIdx : 0]);
+      return;
+    } else if (e.key === 'Escape') {
+      closeList();
+      return;
+    } else {
+      return;
+    }
+    list?.querySelectorAll('.search-item').forEach((li, i) => {
+      li.classList.toggle('active', i === _activeIdx);
+      li.setAttribute('aria-selected', String(i === _activeIdx));
+    });
+  });
 
-    // Search constellations
-    const con = (data.constellations || []).find(c =>
-      c.name?.toLowerCase().includes(q) || c.id?.toLowerCase().includes(q)
-    );
-    if (con) { onHighlight({ type: 'constellation', obj: con }); return; }
-
-    onHighlight(null);
+  inp.addEventListener('blur', () => {
+    setTimeout(closeList, 120);
   });
 }
 

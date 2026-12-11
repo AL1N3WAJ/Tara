@@ -4,7 +4,7 @@
   "description": "তারা দেখো / Taradekho: Bangladesh Star Chart & Constellation Chart (Bangla + English)",
   "type": "module",
   "scripts": {
-    "test": "node tests/astro.test.js && node tests/visibility.test.js && node tests/urlstate.test.js && node tests/upgrade.test.js && node scripts/validate_names.js data/names_bn.json",
+    "test": "node tests/astro.test.js && node tests/visibility.test.js && node tests/urlstate.test.js && node tests/upgrade.test.js && node tests/names.test.js && node scripts/validate_names.js data/names_bn.json",
     "build:data": "node scripts/build_data.js",
     "serve": "python -m http.server 8000"
   },
